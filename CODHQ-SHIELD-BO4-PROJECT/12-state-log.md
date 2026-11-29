@@ -184,7 +184,7 @@ harnesses pass against the new build too: `dist/Check-LauncherSyncLog.ps1` **6/6
 | Latest release | `v1.1.4-codhq.2`, marked latest, exe `sha256:2f229684…` |
 | Earlier release | `v1.1.4-codhq.1`, still published at its own tag (`sha256:7c84c445…`) |
 | Tags | `v1.1.4-codhq.1`, `v1.1.4-codhq.2` |
-| Installer `main` | `038e28d` (fast-forwarded from `73cfd6d`) |
+| Installer `main` | code `038e28d` (fast-forwarded from `73cfd6d`), then this record's docs commits |
 | Last green CI | release run `46309476446` (tag `v1.1.4-codhq.2`); installer Tests run `46309486472` on `main`, 285/285 both shells |
 
 ## Verification numbers, all from this work

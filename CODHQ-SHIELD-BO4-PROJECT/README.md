@@ -14,7 +14,7 @@ this folder is the notebook.
 |---|---|
 | Repository | `https://github.com/LarkTheStar/codhq-shield-launcher` (public) |
 | Fork `main` | `f5bf49e`; base `5387cae` (`v1.1.4-cb.26`) |
-| Installer `main` | `038e28d` (fast-forwarded from `73cfd6d`), CI green: Tests run `46309486472`, 285/285 both shells |
+| Installer `main` | code `038e28d` (fast-forwarded from `73cfd6d`), then this record's docs commits; CI green on `038e28d`: Tests run `46309486472`, 285/285 both shells |
 | Product name | CodHQ Shield Launcher |
 | Binary | `Shield_Launcher.exe` (name kept on purpose, see [10-decisions.md](10-decisions.md)) |
 | Version macros | `LAUNCHER_VERSION "1.1.4"`, `CODHQ_VERSION "1.1.4-codhq.2"` |
