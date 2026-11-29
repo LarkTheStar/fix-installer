@@ -3148,3 +3148,367 @@ Describe 'Legacy CB BOIII install' {
         }
     }
 }
+
+Describe 'Shield launcher update' {
+    # Everything here runs offline: the release is a manifest and an exe served on loopback,
+    # and the launcher binary is a text file whose content stands for its version, so no
+    # WebView2, no network and no real executable is needed.
+
+    BeforeAll {
+        # Publishes a manifest and an exe on 127.0.0.1 and points the override at them.
+        function New-ShieldRelease {
+            param([string]$Version = '1.1.4-codhq.1', [string]$Minimum = '1.1.4', [string]$Exe = 'new launcher bytes', [string]$Sha256 = '')
+            $exeBytes = [Text.Encoding]::ASCII.GetBytes($Exe)
+            if (-not $Sha256) { $Sha256 = Get-BytesSha256 $exeBytes }
+            $exeServer = Start-TestFileServer -Files @{ '/Shield_Launcher.exe' = $exeBytes }
+            [void]$script:servers.Add($exeServer)
+            $url = $exeServer.Base + 'Shield_Launcher.exe'
+            $manifest = [ordered]@{ version = $Version; url = $url; sha256 = $Sha256; minimum = $Minimum }
+            $bytes = [Text.Encoding]::UTF8.GetBytes(($manifest | ConvertTo-Json))
+            $manifestServer = Start-TestFileServer -Files @{ '/launcher-manifest.json' = $bytes }
+            [void]$script:servers.Add($manifestServer)
+            $env:CODHQ_SHIELD_LAUNCHER_MANIFEST = $manifestServer.Base + 'launcher-manifest.json'
+            [pscustomobject]@{ Version = $Version; Minimum = $Minimum; Sha256 = $Sha256; Url = $url }
+        }
+        # The state object Install-ShieldLauncherBinary takes, in the shape the utility builds it.
+        function New-ShieldState {
+            param($Release, [string]$Installed = '1.1.4-codhq.0')
+            [pscustomobject]@{ Installed = $Installed; Latest = $Release.Version; Minimum = $Release.Minimum
+                Available = $true; Required = $false; Url = $Release.Url; Sha256 = $Release.Sha256; Error = '' }
+        }
+    }
+
+    BeforeEach {
+        $script:servers = [System.Collections.ArrayList]::new()
+        $script:sandbox = Join-Path $TestDrive ('shield-update-' + [guid]::NewGuid().ToString('N'))
+        $script:gameFolder = Join-Path $script:sandbox 'Black Ops 4'
+        # the product's own path function, so the test and the code cannot disagree
+        $script:exePath = Get-ShieldLauncherPath -GameFolder $script:gameFolder
+        $null = New-Item -ItemType Directory -Path (Split-Path -Parent $script:exePath) -Force
+        [IO.File]::WriteAllText($script:exePath, 'old launcher')
+        $script:originalManifest = $env:CODHQ_SHIELD_LAUNCHER_MANIFEST
+        $script:shieldClient = @((Get-CatalogGame -Id 'bo4').Clients | Where-Object { $_.Id -eq 'shield' })[0]
+    }
+
+    AfterEach {
+        foreach ($server in @($script:servers)) { Stop-TestHttpServer -Server $server }
+        if ($null -ne $script:originalManifest) { $env:CODHQ_SHIELD_LAUNCHER_MANIFEST = $script:originalManifest }
+        else { Remove-Item Env:CODHQ_SHIELD_LAUNCHER_MANIFEST -ErrorAction SilentlyContinue }
+        Remove-Item -LiteralPath $script:sandbox -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It 'orders versions by upstream base, then by whose build it is' {
+        # the upstream base decides first: a base we have not built is never replaced by ours
+        Compare-ClientVersion '1.1.5' '1.1.4-codhq.1' | Should -Be 1
+        Compare-ClientVersion '1.1.4-codhq.1' '1.1.5' | Should -Be -1
+        Compare-ClientVersion '1.1.3-cb.99' '1.1.4-codhq.1' | Should -Be -1
+        # same base: ours is the newest, CB's and an unlabelled build sit below it, plain upstream below those
+        Compare-ClientVersion '1.1.4-codhq.1' '1.1.4-cb.26' | Should -Be 1
+        Compare-ClientVersion '1.1.4-cb.26' '1.1.4-codhq.1' | Should -Be -1
+        Compare-ClientVersion '1.1.4-codhq.1' '1.1.4.26' | Should -Be 1
+        Compare-ClientVersion '1.1.4-codhq.1' '1.1.4' | Should -Be 1
+        Compare-ClientVersion '1.1.4' '1.1.4-codhq.1' | Should -Be -1
+        Compare-ClientVersion '1.1.4-cb.26' '1.1.4' | Should -Be 1
+        # our own builds still order by their counter, and equal readings stay equal (no flapping)
+        Compare-ClientVersion '1.1.4-codhq.1' '1.1.4-codhq.1' | Should -Be 0
+        Compare-ClientVersion '1.1.4-codhq.2' '1.1.4-codhq.10' | Should -Be -1
+        Compare-ClientVersion '1.1.4-codhq.27' '1.1.4-cb.26' | Should -Be 1
+        Compare-ClientVersion '1.1.4' '1.1.4.0' | Should -Be 0
+    }
+
+    It 'offers our release to a PC still on CB''s launcher or on the plain upstream build' {
+        $null = New-ShieldRelease
+        foreach ($installed in '1.1.4-cb.26', '1.1.4', '1.1.4.26') {
+            $script:installedVersion = $installed
+            Mock Get-ShieldLauncherVersion { $script:installedVersion }
+            $state = Get-ShieldLauncherUpdateState -GameFolder $script:gameFolder -Client $script:shieldClient
+            $state.Latest | Should -Be '1.1.4-codhq.1'
+            $state.Available | Should -BeTrue -Because "$installed is older than our 1.1.4-codhq.1"
+            $state.Required | Should -BeFalse
+        }
+    }
+
+    It 'leaves our current build alone, and never offers a downgrade' {
+        $null = New-ShieldRelease
+        foreach ($installed in '1.1.4-codhq.1', '1.1.4-codhq.27', '1.1.5') {
+            $script:installedVersion = $installed
+            Mock Get-ShieldLauncherVersion { $script:installedVersion }
+            $state = Get-ShieldLauncherUpdateState -GameFolder $script:gameFolder -Client $script:shieldClient
+            $state.Available | Should -BeFalse -Because "$installed is not older than 1.1.4-codhq.1"
+            $state.Required | Should -BeFalse
+        }
+    }
+
+    It 'offers an older CodHQ build, and the update puts the published exe in place' {
+        $release = New-ShieldRelease
+        Mock Get-ShieldLauncherVersion { if ([IO.File]::ReadAllText($script:exePath) -eq 'new launcher bytes') { '1.1.4-codhq.1' } else { '1.1.4-codhq.0' } }
+        $state = Get-ShieldLauncherUpdateState -GameFolder $script:gameFolder -Client $script:shieldClient
+        $state.Available | Should -BeTrue
+        Install-ShieldLauncherBinary -State $state -GameFolder $script:gameFolder | Should -Be '1.1.4-codhq.1'
+        [IO.File]::ReadAllText($script:exePath) | Should -Be 'new launcher bytes'
+        [IO.File]::ReadAllText($script:exePath + '.previous') | Should -Be 'old launcher'
+    }
+
+    It 'requires our build when the manifest raises the floor above CB''s' {
+        $null = New-ShieldRelease -Minimum '1.1.4-codhq.1'
+        $script:installedVersion = '1.1.4-cb.26'
+        Mock Get-ShieldLauncherVersion { $script:installedVersion }
+        $state = Get-ShieldLauncherUpdateState -GameFolder $script:gameFolder -Client $script:shieldClient
+        $state.Minimum | Should -Be '1.1.4-codhq.1'
+        $state.Required | Should -BeTrue
+        $state.Available | Should -BeTrue
+    }
+
+    It 'points the catalogue at our releases and reads the document' {
+        $script:shieldClient.LauncherManifest | Should -Be 'https://github.com/LarkTheStar/codhq-shield-launcher/releases/latest/download/launcher-manifest.json'
+        $script:shieldClient.LauncherMinimum | Should -Be '1.1.4'
+
+        $release = New-ShieldRelease
+        $read = Get-ShieldLauncherRelease -Client $script:shieldClient
+        $read.Version | Should -Be '1.1.4-codhq.1'
+        $read.Url | Should -Be $release.Url
+        $read.Sha256 | Should -Be $release.Sha256
+        $read.Minimum | Should -Be '1.1.4'
+
+        # the override wins over the catalogue, and 'none' switches the check off
+        $env:CODHQ_SHIELD_LAUNCHER_MANIFEST = 'none'
+        Get-ShieldLauncherRelease -Client $script:shieldClient | Should -BeNullOrEmpty
+    }
+
+    It 'refuses a non-http address, a manifest with no version and a url with no hash' {
+        $env:CODHQ_SHIELD_LAUNCHER_MANIFEST = 'ftp://example.invalid/launcher-manifest.json'
+        { Get-ShieldLauncherRelease } | Should -Throw '*isn''t an http(s) URL*'
+
+        $noVersion = Start-TestFileServer -Files @{ '/launcher-manifest.json' = [Text.Encoding]::UTF8.GetBytes('{"url":"https://example.invalid/a.exe","sha256":"' + ('a' * 64) + '"}') }
+        [void]$script:servers.Add($noVersion)
+        $env:CODHQ_SHIELD_LAUNCHER_MANIFEST = $noVersion.Base + 'launcher-manifest.json'
+        { Get-ShieldLauncherRelease } | Should -Throw '*has no version*'
+
+        $noHash = Start-TestFileServer -Files @{ '/launcher-manifest.json' = [Text.Encoding]::UTF8.GetBytes('{"version":"1.1.4-codhq.1","url":"https://example.invalid/a.exe","sha256":"nope"}') }
+        [void]$script:servers.Add($noHash)
+        $env:CODHQ_SHIELD_LAUNCHER_MANIFEST = $noHash.Base + 'launcher-manifest.json'
+        { Get-ShieldLauncherRelease } | Should -Throw '*no usable SHA-256*'
+    }
+
+    It 'offers the next build, never a downgrade, and enforces the minimum' {
+        $null = New-ShieldRelease
+        Mock Get-ShieldLauncherVersion { '1.1.4-codhq.0' }
+        $state = Get-ShieldLauncherUpdateState -GameFolder $script:gameFolder -Client $script:shieldClient
+        $state.Installed | Should -Be '1.1.4-codhq.0'
+        $state.Latest | Should -Be '1.1.4-codhq.1'
+        $state.Available | Should -BeTrue
+        $state.Required | Should -BeFalse
+        $state.Sha256 | Should -Match '^[0-9a-f]{64}$'
+
+        Mock Get-ShieldLauncherVersion { '1.1.4-codhq.1' }
+        (Get-ShieldLauncherUpdateState -GameFolder $script:gameFolder -Client $script:shieldClient).Available | Should -BeFalse
+
+        Mock Get-ShieldLauncherVersion { '1.1.5' }
+        (Get-ShieldLauncherUpdateState -GameFolder $script:gameFolder -Client $script:shieldClient).Available | Should -BeFalse
+
+        # a manifest may raise the floor the utility needs
+        $null = New-ShieldRelease -Version '1.1.4-codhq.3' -Minimum '1.1.4-codhq.2'
+        Mock Get-ShieldLauncherVersion { '1.1.4-codhq.1' }
+        $old = Get-ShieldLauncherUpdateState -GameFolder $script:gameFolder -Client $script:shieldClient
+        $old.Required | Should -BeTrue
+        $old.Available | Should -BeTrue
+
+        # already on the newest published build but below the floor: required, nothing newer to offer
+        $null = New-ShieldRelease -Minimum '1.1.4-codhq.2'
+        $behind = Get-ShieldLauncherUpdateState -GameFolder $script:gameFolder -Client $script:shieldClient
+        $behind.Required | Should -BeTrue
+        $behind.Available | Should -BeFalse
+    }
+
+    It 'reports a missing launcher and an unreachable manifest without throwing' {
+        Remove-Item -LiteralPath $script:exePath -Force
+        $missing = Get-ShieldLauncherUpdateState -GameFolder $script:gameFolder -Client $script:shieldClient
+        $missing.Error | Should -Be 'Shield_Launcher.exe is not installed.'
+        $missing.Available | Should -BeFalse
+
+        [IO.File]::WriteAllText($script:exePath, 'old launcher')
+        Mock Get-ShieldLauncherVersion { '1.1.4-codhq.0' }
+        $server = Start-TestFileServer -Files @{ '/other.json' = [byte[]](1, 2, 3) }
+        [void]$script:servers.Add($server)
+        $env:CODHQ_SHIELD_LAUNCHER_MANIFEST = $server.Base + 'launcher-manifest.json'
+        $unreachable = Get-ShieldLauncherUpdateState -GameFolder $script:gameFolder -Client $script:shieldClient
+        $unreachable.Error | Should -Not -BeNullOrEmpty
+        $unreachable.Available | Should -BeFalse
+    }
+
+    It 'installs the release, keeps the old file and verifies the new version' {
+        $release = New-ShieldRelease
+        Mock Get-ShieldLauncherVersion { if ([IO.File]::ReadAllText($script:exePath) -eq 'new launcher bytes') { '1.1.4-codhq.1' } else { '1.1.4-codhq.0' } }
+        Install-ShieldLauncherBinary -State (New-ShieldState $release) -GameFolder $script:gameFolder | Should -Be '1.1.4-codhq.1'
+        [IO.File]::ReadAllText($script:exePath) | Should -Be 'new launcher bytes'
+        [IO.File]::ReadAllText($script:exePath + '.previous') | Should -Be 'old launcher'
+    }
+
+    It 'refuses a wrong SHA-256 and leaves the old launcher alone' {
+        $release = New-ShieldRelease -Sha256 ('a' * 64)
+        Mock Get-ShieldLauncherVersion { '1.1.4-codhq.0' }
+        { Install-ShieldLauncherBinary -State (New-ShieldState $release) -GameFolder $script:gameFolder } | Should -Throw '*does not match its SHA-256*'
+        [IO.File]::ReadAllText($script:exePath) | Should -Be 'old launcher'
+        Test-Path -LiteralPath ($script:exePath + '.previous') | Should -BeFalse
+    }
+
+    It 'refuses to replace a running launcher' {
+        $release = New-ShieldRelease
+        Mock Get-ShieldLauncherVersion { '1.1.4-codhq.0' }
+        Mock Get-Process { [pscustomobject]@{ Id = 1; ProcessName = 'Shield_Launcher' } }
+        { Install-ShieldLauncherBinary -State (New-ShieldState $release) -GameFolder $script:gameFolder } | Should -Throw '*is running*'
+        [IO.File]::ReadAllText($script:exePath) | Should -Be 'old launcher'
+    }
+
+    It 'puts the old launcher back when the new file does not report the published version' {
+        $release = New-ShieldRelease
+        Mock Get-ShieldLauncherVersion { '1.1.4-codhq.0' }
+        { Install-ShieldLauncherBinary -State (New-ShieldState $release) -GameFolder $script:gameFolder } | Should -Throw '*still reports*'
+        [IO.File]::ReadAllText($script:exePath) | Should -Be 'old launcher'
+    }
+
+    It 'installs the launcher before it syncs the content' {
+        $null = New-ShieldRelease
+        Mock Get-ShieldLauncherVersion { if ([IO.File]::ReadAllText($script:exePath) -eq 'new launcher bytes') { '1.1.4-codhq.1' } else { '1.1.4-codhq.0' } }
+        Mock Invoke-ShieldContentSync { [pscustomobject]@{ Ok = $true; Synced = $true } }
+
+        $first = Update-GameClient -GameId 'bo4' -ClientId 'shield' -GameFolder $script:gameFolder
+        $first.Downloaded | Should -Be 1
+        [IO.File]::ReadAllText($script:exePath) | Should -Be 'new launcher bytes'
+        Should -Invoke Invoke-ShieldContentSync -Times 1 -Exactly
+
+        $second = Update-GameClient -GameId 'bo4' -ClientId 'shield' -GameFolder $script:gameFolder
+        $second.Downloaded | Should -Be 0
+        Should -Invoke Invoke-ShieldContentSync -Times 2 -Exactly
+    }
+
+    It 'counts a pending launcher even when the content check fails' {
+        Mock Invoke-ShieldLauncherHeadless { throw 'no game here' }
+        Mock Get-ShieldLauncherUpdateState { [pscustomobject]@{ Available = $true; Required = $false; Error = '' } }
+        Get-GameClientUpdateCount -Client $script:shieldClient -GameFolder $script:gameFolder | Should -Be 1
+
+        Mock Invoke-ShieldLauncherHeadless { [pscustomobject]@{ Ok = $false; Ready = $false; Download = 0; Error = 'no game' } }
+        Get-GameClientUpdateCount -Client $script:shieldClient -GameFolder $script:gameFolder | Should -Be 1
+
+        Mock Get-ShieldLauncherUpdateState { [pscustomobject]@{ Available = $false; Required = $false; Error = '' } }
+        Mock Invoke-ShieldLauncherHeadless { [pscustomobject]@{ Ok = $true; Ready = $false; Download = 3; Error = '' } }
+        Get-GameClientUpdateCount -Client $script:shieldClient -GameFolder $script:gameFolder | Should -Be 1
+
+        Mock Invoke-ShieldLauncherHeadless { [pscustomobject]@{ Ok = $true; Ready = $true; Download = 0; Error = '' } }
+        Get-GameClientUpdateCount -Client $script:shieldClient -GameFolder $script:gameFolder | Should -Be 0
+    }
+
+    It 'updates before Play only when Auto-update is on' {
+        $null = New-ShieldRelease
+        Mock Get-ShieldLauncherVersion { if ([IO.File]::ReadAllText($script:exePath) -eq 'new launcher bytes') { '1.1.4-codhq.1' } else { '1.1.4-codhq.0' } }
+        Mock Get-GameCatalog { @([pscustomobject]@{ Id = 'bo4'; Name = 'Black Ops 4'; Clients = @($script:shieldClient) }) }
+        Mock Find-CatalogGame { [pscustomobject]@{ Folder = $script:gameFolder; Source = 'test' } }
+        Mock Test-GameClientInstalled { $true }
+        Mock Get-GameClientUpdateCount { 1 }
+        Mock Invoke-ShieldContentSync { [pscustomobject]@{ Ok = $true; Synced = $true } }
+
+        # the line the installer runs before Play, with the setting off
+        Mock Get-AppSettings { [pscustomobject]@{ AutoUpdateClients = $false } }
+        if ([bool](Get-AppSettings).AutoUpdateClients) { $null = Invoke-ClientAutoUpdate -GameId 'bo4' -ClientIds @('shield') }
+        [IO.File]::ReadAllText($script:exePath) | Should -Be 'old launcher'
+
+        # and with it on
+        Mock Get-AppSettings { [pscustomobject]@{ AutoUpdateClients = $true } }
+        if ([bool](Get-AppSettings).AutoUpdateClients) { $null = Invoke-ClientAutoUpdate -GameId 'bo4' -ClientIds @('shield') }
+        [IO.File]::ReadAllText($script:exePath) | Should -Be 'new launcher bytes'
+    }
+
+    It 'ships with Auto-update off' {
+        (Get-AppSettings).AutoUpdateClients | Should -BeFalse
+    }
+}
+
+# The guide's step 5 ("replace BlackOps4.exe with the file from here") is what this covers:
+# Shield's content package ships the build its client loads inside project-bo4/launcher/exe.zip,
+# and the launcher never unpacks that zip itself, so the setup utility does.
+Describe 'Shield game exe' {
+    BeforeAll {
+        # Stands in for the 104 MB exe: the tests only care that the package's own file lands in
+        # the game folder, so no real executable is needed.
+        function New-ShieldGameExePackage {
+            param([Parameter(Mandatory)][string]$GameFolder, [string]$Content = ('client build ' + ('x' * 1200000)))
+            $launcherDir = Join-Path $GameFolder 'project-bo4\launcher'
+            $null = New-Item -ItemType Directory -Path $launcherDir -Force
+            $zip = Join-Path $launcherDir 'exe.zip'
+            New-TestZip -Path $zip -Entries ([ordered]@{ 'BlackOps4.exe' = $Content; 'LPC\readme.txt' = 'lpc files live here' })
+            return $zip
+        }
+    }
+
+    BeforeEach {
+        $script:exeGame = Join-Path $TestDrive ('game-' + [guid]::NewGuid().ToString('n'))
+        $null = New-Item -ItemType Directory -Path $script:exeGame -Force
+        $script:installedExe = Join-Path $script:exeGame 'BlackOps4.exe'
+        [IO.File]::WriteAllText($script:installedExe, 'battle.net build')
+        Mock Get-Process { }
+    }
+
+    It 'puts the build the client loads in place and keeps the player''s own file' {
+        $zip = New-ShieldGameExePackage -GameFolder $script:exeGame
+        $result = Install-ShieldGameExe -GameFolder $script:exeGame
+        $result.Reason | Should -Be 'installed'
+        $result.Replaced | Should -BeTrue
+        $result.Size | Should -BeGreaterThan 1MB
+        (Get-Item -LiteralPath $script:installedExe).Length | Should -Be $result.Size
+        (Get-FileSha256 -Path $script:installedExe) | Should -Be $result.Sha256
+
+        # the player's own build is where Remove restores it from
+        $backup = Join-Path (Join-Path (Get-ClientBackupRoot -GameFolder $script:exeGame -ClientId 'shield') 'protect') 'BlackOps4.exe'
+        $result.Backup | Should -Be $backup
+        [IO.File]::ReadAllText($backup) | Should -Be 'battle.net build'
+        # the package stays where the content check expects it
+        Test-Path -LiteralPath $zip -PathType Leaf | Should -BeTrue
+    }
+
+    It 'leaves a file that already is that build alone' {
+        $null = New-ShieldGameExePackage -GameFolder $script:exeGame
+        $null = Install-ShieldGameExe -GameFolder $script:exeGame
+        $before = (Get-Item -LiteralPath $script:installedExe).LastWriteTimeUtc
+
+        $again = Install-ShieldGameExe -GameFolder $script:exeGame
+        $again.Reason | Should -Be 'current'
+        $again.Replaced | Should -BeFalse
+        (Get-Item -LiteralPath $script:installedExe).LastWriteTimeUtc | Should -Be $before
+    }
+
+    It 'does nothing when the content package has not arrived' {
+        $result = Install-ShieldGameExe -GameFolder $script:exeGame
+        $result.Reason | Should -Be 'missing'
+        $result.Replaced | Should -BeFalse
+        [IO.File]::ReadAllText($script:installedExe) | Should -Be 'battle.net build'
+    }
+
+    It 'refuses a package without the exe, and one that is too small' {
+        $launcherDir = Join-Path $script:exeGame 'project-bo4\launcher'
+        $null = New-Item -ItemType Directory -Path $launcherDir -Force
+        $zip = Join-Path $launcherDir 'exe.zip'
+        New-TestZip -Path $zip -Entries ([ordered]@{ 'LPC\readme.txt' = 'no exe here' })
+        (Install-ShieldGameExe -GameFolder $script:exeGame).Reason | Should -Be 'no-exe'
+        [IO.File]::ReadAllText($script:installedExe) | Should -Be 'battle.net build'
+
+        Remove-Item -LiteralPath $zip -Force
+        New-TestZip -Path $zip -Entries ([ordered]@{ 'BlackOps4.exe' = 'placeholder' })
+        (Install-ShieldGameExe -GameFolder $script:exeGame).Reason | Should -Be 'too-small'
+        [IO.File]::ReadAllText($script:installedExe) | Should -Be 'battle.net build'
+    }
+
+    It 'leaves a running game alone' {
+        $null = New-ShieldGameExePackage -GameFolder $script:exeGame
+        Mock Get-Process { [pscustomobject]@{ Id = 1; ProcessName = 'BlackOps4' } }
+        (Install-ShieldGameExe -GameFolder $script:exeGame).Reason | Should -Be 'running'
+        [IO.File]::ReadAllText($script:installedExe) | Should -Be 'battle.net build'
+    }
+
+    It 'reports the step on install and on update' {
+        $null = New-ShieldGameExePackage -GameFolder $script:exeGame
+        $reported = Set-ShieldGameExeForClient -GameFolder $script:exeGame
+        $reported.Reason | Should -Be 'installed'
+        $reported.Replaced | Should -BeTrue
+        (Set-ShieldGameExeForClient -GameFolder $script:exeGame).Reason | Should -Be 'current'
+    }
+}

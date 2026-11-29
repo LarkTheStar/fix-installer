@@ -19,15 +19,3 @@ alone is the only evidence, that is said. Checked November 2026.
 | T6SP-Mod (BO2 campaign) | `Rattpak/T6SP-Mod-Release` v1.0.0-Beta | T6SP-Mod project, GitHub releases | `T6SP-Mod.exe` matches; CB's `t6sp-mod.dll` matches no release, so the installer takes both files from the project's release instead |
 | IW6x (Ghosts), S1x (AW), BOIII (BO3), H1-Mod (MWR), IW7-Mod (IW) | `CBServers/updater` | CB Servers, builds of its public GPL-3.0 forks `CBServers/iw6-mod`, `s1-mod`, `boiii`, `h1-mod`, `iw7-mod` | The forks publish source but no releases; CB is the publisher of these builds |
 | H2-Mod (MW2 Campaign Remastered) | `https://h2-mod.alicent.cat/files.json` | H2-Mod project's own update server | All 69 entries match by SHA-1 |
-
-## Not used
-
-| Resource | Source | Evidence | Status |
-| --- | --- | --- | --- |
-| Full game files ("Download game") | `cdn-na/eu.cbservers.*/<game>/` | CB Terms section 5: "We are not affiliated with or endorsed by Activision, Infinity Ward, Treyarch..."; "All trademarks and game content are the property of their respective owners." Privacy policy: "Game files you install are downloaded from our CDN." FAQ: "you do not need to own the games on Steam. The launcher can download all game files directly." No license or ownership check is documented anywhere. | Not fetched. Documented from the launcher source only (see [cdn-report.md](cdn-report.md)) |
-| `BlackOps3.exe`, `BlackOps4.exe` | `CBServers/updater` (Git LFS) | Copies of the games' own executables; no rights-holder authorization documented | Not fetched; the player's own file is checked instead |
-| Retail executables and libraries inside client manifests (`iw3mp.exe`, `binkw32.dll`, the original `mss32.dll`/`miles32.dll`) | various manifests | Copies or patched copies of the games' own files | Not fetched; renamed copies are made from the player's own file when its SHA-1 matches |
-| BO4 LPC files and Project BO4 support files | `project-bo4.json` | LPC files are BO4 game data (the Shield launcher lists them in its "game" component); the support files match nothing the Shield project publishes individually | Not fetched |
-| CD keys written by the CB launcher | `src/launcher/commands/game_commands.cpp` | Hard-coded values; no authorization documented | Not used; players enter their own key |
-| HorizonMW client | `h2m.json` | Two files with no upstream trace; HorizonMW publishes source only (see [horizonmw.md](horizonmw.md)) | Not fetched |
-| WWII client (S2x) | `s2x.json` | No public repository or release found | Not fetched; WWII is not in the catalogue |

@@ -212,13 +212,36 @@ without downloading the game again. Play starts `CoDUOSP.exe` or `CoDUOMP.exe`, 
 added (a cancelled prompt leaves `key\codhq-*-remove.reg` to double-click). Reinstalling goes
 through the same steps, so a folder it emptied again gets the keys again.
 
-**Black Ops 4 (Project BO4).** Install puts Shield's official launcher in the game
-folder, as its guide says, after backing up your `BlackOps4.exe` and `LPC` files. It
-then runs that launcher without a window to download the client, the support mod and
-Target Range (about 2.2 GB). **Play: Online** / **Play: Offline** writes your name and
-the server into `project-bo4.json` and opens Shield's launcher; press Play Client
-there. **Repair** deletes `BlackOps4.start` (Shield's fix for a black screen at start).
-**Remove** deletes everything the launcher added and puts your exe and LPC files back.
+**Black Ops 4 (Project BO4).** Black Ops 4 is not sold on Steam: Battle.net installs
+it. **Set up Black Ops 4** on the card is the install guide as a panel, one step at a
+time, and the utility does each step itself:
+
+1. **Get the tool** - nothing to download: this utility is the tool.
+2. **Battle.net installed** - checks for Battle.net; **Install Battle.net** opens the
+   official download page when it is missing.
+3. **Battle.net updated and signed in** - asks Battle.net's own Agent (the local service
+   its Install button uses) whether the session is live; **Open Battle.net** when it is
+   not, then **Check again**.
+4. **Where the game goes** - **Choose folder**, then pick the language Battle.net
+   installs in (English (US) by default, and only the twelve languages Battle.net
+   really serves Black Ops 4 in are offered). Every code is written the way Battle.net
+   writes it, so the lowercase `enus` the guide warns about is never sent.
+5. **Start the install** - queues product `viper` in Battle.net for that folder and
+   language and shows the progress Battle.net reports. Battle.net downloads the game
+   itself (tens of GB): this window can be closed, and pausing or resuming happens in
+   Battle.net.
+6. **Project BO4 client** - **Install Project BO4 (Shield)** backs up your
+   `BlackOps4.exe` and `LPC` files, puts the build the client supports in place and
+   downloads Shield's client files (about 2.2 GB).
+
+If you already have the game folder, **Change folder** and Install Project BO4 are all
+you need: a folder that already holds `BlackOps4.exe` never shows the setup panel, and
+Project BO4 stays greyed out until the game itself is there. **Play: Online** /
+**Play: Offline** writes your name and the server into `project-bo4.json` and opens
+Shield's launcher; press Play Client there. **Repair** deletes `BlackOps4.start`
+(Shield's fix for a black screen at start). **Remove** deletes everything the launcher
+added and puts your exe and LPC files back. **Battle.net not working?** in the panel runs
+the guide's own recovery: close Battle.net, delete its Agent log files, start it again.
 
 **HorizonMW.** Install puts HorizonMW's official launcher in its own folder, as its
 guide says, copies your MWR folder to the clipboard and opens it. In the launcher,

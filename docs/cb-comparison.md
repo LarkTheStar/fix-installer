@@ -23,10 +23,3 @@ keeps the catalogue in line with this table.
 | MW2 Campaign Remastered | H2-MOD | H2-Mod | yes |
 | HorizonMW | HMW-MOD | HMW Launcher (HorizonMW's official launcher, which installs `hmw-mod`) | yes |
 
-## Differences in how the files arrive
-
-The clients are the same, but some files reach the player differently from CB:
-
-- CB delivers Project BO4's executable and LPC data. Here Shield's own launcher
-  fetches them.
-- CB delivers HorizonMW's content. Here HorizonMW's own launcher does.

@@ -16,12 +16,6 @@ reproduced here.
 - BO3 is recognized by `BlackOps3.exe` alone (`valid_game_files`); BO4 by
   `BlackOps4.exe`, `BlackOps4_boot.exe` or `Black Ops 4 Launcher.exe`.
 
-**This installer:** never downloads either file. `Test-GameExecutable` checks the
-player's own copy: present, not a link, its file version and product name, its size,
-SHA-1 and SHA-256 compared with the build the client expects (the size and SHA-1 CB
-publishes), and the files the client needs beside it. A different build is reported
-with its version, and the guidance is Steam's **Verify integrity of game files** (BO3)
-or Battle.net's **Scan and Repair** (BO4).
 
 ## CD keys
 
@@ -37,10 +31,3 @@ Format: each stored value is 20 characters, uppercase letters and digits, no das
 
 Other registry work before launch: BO4 gets an empty
 `HKCU\SOFTWARE\Blizzard Entertainment\Battle.net` key.
-
-**This installer:** the **CD key** button inspects the current value (masked to its last
-4 characters), backs it up to a `.reg` file, writes the key the player types (their own
-key, from Steam's **CD Key** entry for the game; checked for 20 letters and digits after
-removing dashes; read back to confirm), and restores a backup. It writes the same
-location as above and never logs a key. It
-contains no keys of its own.

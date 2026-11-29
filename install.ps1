@@ -449,6 +449,8 @@ function New-DefaultSettings {
         # Games page: one remembered folder per catalogue game (id -> folder), and the
         # player name passed to the clients that take one.
         Games = [pscustomobject]@{}
+        # Games page: the Battle.net language picked for a game (id -> locale code).
+        Locales = [pscustomobject]@{}
         PlayerName = ''
         # Games page: check and install client updates when the page opens and before Play.
         AutoUpdateClients = $false
@@ -462,7 +464,7 @@ function Get-AppSettings {
     try {
         if (Test-Path -LiteralPath $SettingsFile -PathType Leaf) {
             $saved = Get-Content -LiteralPath $SettingsFile -Raw | ConvertFrom-Json
-            foreach ($name in @('GameFolder', 'Theme', 'Accent', 'ReduceMotion', 'WindowWidth', 'WindowHeight', 'WindowLeft', 'WindowTop', 'WindowMaximized', 'LastPage', 'Games', 'PlayerName', 'AutoUpdateClients')) {
+            foreach ($name in @('GameFolder', 'Theme', 'Accent', 'ReduceMotion', 'WindowWidth', 'WindowHeight', 'WindowLeft', 'WindowTop', 'WindowMaximized', 'LastPage', 'Games', 'Locales', 'PlayerName', 'AutoUpdateClients')) {
                 $property = $saved.PSObject.Properties[$name]
                 if ($null -ne $property -and $null -ne $property.Value) { $settings.$name = $property.Value }
             }
@@ -577,7 +579,12 @@ function Save-WindowPreferences {
 # ------------------------------------------
 function Get-ThemeColor {
     param([string]$Key)
-    $palette = $ThemePalettes[$global:ThemeName]
+    # A window can be built before a theme has been picked (and in tests there is no
+    # main window at all), so an empty theme name falls back to the dark palette
+    # instead of indexing the table with $null.
+    $themeName = [string]$global:ThemeName
+    if ([string]::IsNullOrWhiteSpace($themeName)) { $themeName = 'dark' }
+    $palette = $ThemePalettes[$themeName]
     if ($null -eq $palette) { $palette = $ThemePalettes['dark'] }
     if ($palette.ContainsKey($Key)) { return [string]$palette[$Key] }
     return '#FF00FF'
@@ -2769,9 +2776,13 @@ function New-CatalogClient {
         # in it: the .reg its site publishes, the page that hands a personal key out (or
         # one key for everybody), and the name the file uses for the key. Install fills the
         # key and the game's path into each .reg and has the registry editor add it.
-        $ServerKey = @()
+        $ServerKey = @(),
+        # Our launcher's release manifest (version, exe, SHA-256, minimum the utility needs). The
+        # launcher cannot update itself, so the setup utility does it from here.
+        [string]$LauncherManifest = '', [string]$LauncherMinimum = ''
     )
     [pscustomobject]@{ Id = $Id; Name = $Name; Source = $Source; Manifest = $Manifest; Folder = $Folder; ManifestBase = $ManifestBase; Allow = @($Allow); Deny = @($Deny)
+        LauncherManifest = $LauncherManifest; LauncherMinimum = $LauncherMinimum
         Derive = $Derive; AppData = $AppData; GameFiles = @($GameFiles); Assets = @($Assets)
         ReleaseRepo = $ReleaseRepo; ReleaseTag = $ReleaseTag; Conflicts = @($Conflicts)
         Protect = @($Protect); Watch = @($Watch); ConfirmCleanup = $ConfirmCleanup; Description = $Description; Recommended = [bool]$Recommended
@@ -3030,19 +3041,46 @@ function Get-GameCatalog {
         [pscustomobject]@{ Id = 'bo4'; Name = 'Call of Duty: Black Ops 4'; Year = '2018'; SteamAppIds = @(); Detect = 'battlenet'
             ValidFiles = @('BlackOps4.exe', 'BlackOps4_boot.exe', 'Black Ops 4 Launcher.exe'); NameArgument = '-name'; DefaultArguments = ''
             NeedsElevation = $false; DpiFix = @(); CdKey = ''; PlutoniumKey = ''; ProjectUrl = ''
-            ExeCheck = [pscustomobject]@{ File = 'BlackOps4.exe'; Manifest = 'project-bo4.json'; Repair = 'In Battle.net: select Black Ops 4 > the gear next to Play > Scan and Repair.' }
+            ExeCheck = [pscustomobject]@{ File = 'BlackOps4.exe'; Manifest = 'project-bo4.json'; Repair = 'Install Project BO4, or press Update, puts the build Shield''s client loads in place (yours stays backed up); Scan and Repair in Battle.net puts the game''s own build back.' }
+            # Black Ops 4 is not sold on Steam, so its folder is picked (AllowEmptyFolder)
+            # and Battle.net fills it: the card offers Set up Black Ops 4, which walks the
+            # install guide (Battle.net, sign-in, folder, install) and then Project BO4.
+            # Its client never goes into a folder the game is not in yet (NeedsGameFirst).
+            AllowEmptyFolder = $true; NeedsGameFirst = $true
+            BattleNet = [pscustomobject]@{ Product = 'viper'; Uid = 'viper'; Locale = 'enUS'; RegistryProduct = 'VIPR'
+                SetupLabel = 'Set up Black Ops 4'; GetUrl = 'https://download.battle.net/en-us/?platform=windows'
+                # Every language Battle.net offers to install Black Ops 4 in, English (US)
+                # first. This is the game's own list from Battle.net's product config for
+                # viper (its display_locales), not the generic TACT locale list the guide
+                # prints, so English (UK) - which Battle.net does not serve for this game -
+                # is not in it. Codes are written the way Battle.net writes them (enUS,
+                # jaJP); the guide's lowercase "enus" is never offered or sent.
+                Languages = @(
+                    [pscustomobject]@{ Code = 'enUS'; Name = 'English (US)' }
+                    [pscustomobject]@{ Code = 'zhTW'; Name = 'Chinese (Traditional)' }
+                    [pscustomobject]@{ Code = 'frFR'; Name = 'French' }
+                    [pscustomobject]@{ Code = 'deDE'; Name = 'German' }
+                    [pscustomobject]@{ Code = 'itIT'; Name = 'Italian' }
+                    [pscustomobject]@{ Code = 'jaJP'; Name = 'Japanese' }
+                    [pscustomobject]@{ Code = 'koKR'; Name = 'Korean' }
+                    [pscustomobject]@{ Code = 'plPL'; Name = 'Polish' }
+                    [pscustomobject]@{ Code = 'ptBR'; Name = 'Portuguese (Brazil)' }
+                    [pscustomobject]@{ Code = 'ruRU'; Name = 'Russian' }
+                    [pscustomobject]@{ Code = 'esES'; Name = 'Spanish (Spain)' }
+                    [pscustomobject]@{ Code = 'esMX'; Name = 'Spanish (Latin America)' }
+                ) }
             # Shield's official launcher (NotNierPea/shield-launcher) goes into the game folder
             # as its guide says; it downloads the client, the support mod and Target Range
             # itself (run headless with --sync) and prepares the game each time it starts it.
             # The player's own BlackOps4.exe and LPC files are backed up before it runs.
-            Clients = @((New-CatalogClient -Id 'shield' -Name 'Project BO4 (Shield)' -Source 'shield' -ReleaseRepo 'NotNierPea/shield-launcher' -ReleaseTag 'Release' -Protect @('BlackOps4.exe', 'LPC\*') -Watch @('project-bo4\*', 'LPC\*', 'XInput9_1_0.dll', 'discord_game_sdk.dll', 'project-bo4.json', 'BlackOps4.start', 'BlackOps4.exe') -Assets @(
+            Clients = @((New-CatalogClient -Id 'shield' -Name 'Project BO4 (Shield)' -Source 'shield' -ReleaseRepo 'NotNierPea/shield-launcher' -ReleaseTag 'Release' -Protect @('BlackOps4.exe', 'LPC\*') -Watch @('project-bo4\*', 'LPC\*', 'XInput9_1_0.dll', 'discord_game_sdk.dll', 'project-bo4.json', 'BlackOps4.start', 'BlackOps4.exe') -LauncherManifest 'https://github.com/LarkTheStar/codhq-shield-launcher/releases/latest/download/launcher-manifest.json' -LauncherMinimum '1.1.4' -Assets @(
                     (Get-ArchiveAssetList -Url 'https://github.com/NotNierPea/shield-launcher/releases/download/Release/Project_BO4_Launcher_Update_1.1.4.zip' -Size 5127341 -Sha256 '04044074780574075616cc1050090fd2b7611467bbfcdfd9016059cda5fb3a8b' -Entries @(
                         @('Launch Project BO4.exe', 112640, 'f9d7d012110511497e8f9fc585d7cba24eefbed894b5167d2443e55f8617db6d'),
                         @('project-bo4/launcher/Shield_Launcher.exe', 644096, 'c90219d57eaaf01f6fa4f061a1797bc2224ff0f92b14d5a4fad04a1c7800065c'),
                         @('project-bo4/launcher/images/launcher.jpg', 178864, 'c6256a24fa8d2103323af7c06c537d73b519ff1e488c60ffaab4ef3b19b8a19b'),
                         @('project-bo4/launcher/images/launcher.png', 280896, '3299f8fba90c5e7f8cdcc666303113d3f80aa992217861ff426b194bbb427cf6'),
                         @('project-bo4/launcher/Sounds/startup_sound.mp3', 4431360, 'c609c9f853698653f2543a43d1a805dcb40f2550de24d8fa336cceefab3b72dd'))))))
-            Note = 'Install downloads Shield''s client files (about 2.2 GB) with its own launcher. Play opens Shield''s launcher with your name and server set; press Play Client there. Repair fixes the black screen at start.'
+            Note = 'Not sold on Steam: Set up Black Ops 4 installs it with Battle.net (product viper, in the language you pick, English (US) by default). Install Project BO4 then keeps your BlackOps4.exe and LPC backed up, puts the build the client supports in place and downloads Shield''s client files (about 2.2 GB). Play opens Shield''s launcher with your name and server set; press Play Client there. Repair fixes the black screen at start.'
             Modes = @(
                 (New-CatalogMode 'online' 'Online' -Exe 'Launch Project BO4.exe' -Clients @('shield') -UseName $false -NoDefaultArguments $true -Config @{ File = 'project-bo4.json'; Values = @{ 'demonware.ipv4' = '78.157.42.107' }; NameKey = 'identity.name' }),
                 (New-CatalogMode 'offline' 'Offline' -Exe 'Launch Project BO4.exe' -Clients @('shield') -UseName $false -NoDefaultArguments $true -Config @{ File = 'project-bo4.json'; Values = @{ 'demonware.ipv4' = '127.0.0.1' }; NameKey = 'identity.name' }))
@@ -4475,6 +4513,14 @@ function Install-GameClient {
         throw "$($game.Name) was not found. Install it from Steam or pick its folder with Change folder."
     }
     $GameFolder = [IO.Path]::GetFullPath($GameFolder).TrimEnd('\')
+    # A game Battle.net installs must be there first: its client goes on top of the game,
+    # never into a folder Battle.net has not filled yet (Black Ops 4).
+    if ($game.NeedsGameFirst -and -not (Test-CatalogGameFolder -Game $game -Folder $GameFolder)) {
+        throw "$($game.Name) itself is not in $GameFolder yet. Install it with Battle.net first (Set up $($game.Name)), then install $($client.Name). Nothing was changed."
+    }
+    # Battle.net's own language choice for the product follows the language picked in the
+    # setup panel (English (US) until the player picks another).
+    if ($game.BattleNet) { $null = Set-BattleNetProductLocale -Product $game.BattleNet.RegistryProduct -Locale (Get-CatalogGameLocale -Game $game) }
     # United Offensive is unpacked into a folder of its own: anything already in it would
     # end up next to the game files, so the install waits for an empty folder instead of
     # writing into it. A folder this installer already put the game into is not empty any
@@ -4645,7 +4691,21 @@ function Install-GameClient {
         (& $count 'download'), (& $count 'current'), (& $count 'derive'), (& $count 'keep'), (& $count 'skip')))
     foreach ($skipped in @($plan.Steps | Where-Object { $_.Action -eq 'skip' } | Select-Object -First 5)) { Write-Host "  skipped: $($skipped.Path)" -ForegroundColor DarkGray }
     if ($client.Id -eq 'plutonium') { Complete-PlutoniumSetup -Game $game -GameFolder $GameFolder }
-    if ($client.Source -eq 'shield') { $null = Invoke-ShieldContentSync -GameFolder $GameFolder }
+    if ($client.Source -eq 'shield') {
+        # The package the installer unpacks carries upstream's launcher. This utility owns the
+        # binary, so ours goes in first and the content sync below runs with it.
+        $launcherState = $null
+        try { $launcherState = Get-ShieldLauncherUpdateState -GameFolder $GameFolder -Client $client } catch { Write-Verbose $_.Exception.Message }
+        if ($launcherState -and ($launcherState.Available -or $launcherState.Required)) {
+            try { $null = Install-ShieldLauncherBinary -State $launcherState -GameFolder $GameFolder }
+            catch { Write-Warn "Shield Launcher $($launcherState.Installed) is in place, but our $($launcherState.Latest) could not be installed: $($_.Exception.Message). Press Update to try again." }
+        } elseif ($launcherState -and $launcherState.Error) {
+            Write-Warn "Could not check for our launcher build ($($launcherState.Error)); the one the package ships is in place. Press Update to try again."
+        }
+        $null = Invoke-ShieldContentSync -GameFolder $GameFolder
+        # the sync brings the game exe the client loads (project-bo4/launcher/exe.zip) with it
+        $null = Set-ShieldGameExeForClient -GameFolder $GameFolder
+    }
     if ($client.Source -eq 'hmw') { Complete-HmwSetup -Client $client -GameFolder $GameFolder }
     return [pscustomobject]@{ GameFolder = $GameFolder; Downloaded = (& $count 'download'); Current = (& $count 'current'); Derived = (& $count 'derive'); Kept = (& $count 'keep'); Skipped = (& $count 'skip') }
 }
@@ -4657,8 +4717,25 @@ function Update-GameClient {
     $client = $game.Clients | Where-Object { $_.Id -eq $ClientId } | Select-Object -First 1
     if ($client -and $client.Source -eq 'shield') {
         if (-not $GameFolder) { $found = Find-CatalogGame -Game $game; if ($found) { $GameFolder = $found.Folder } }
+
+        # the binary first (our release), then the content the launcher itself updates
+        $state = Get-ShieldLauncherUpdateState -GameFolder $GameFolder -Client $client
+        if ($state.Error) { Write-Verbose "Launcher release check: $($state.Error)" }
+        if ($state.Required) { Write-Warn "Shield Launcher $($state.Installed) is older than the $($state.Minimum) this utility needs." }
+
+        $installed = 0
+        if ($state.Available -or $state.Required) {
+            if (-not $state.Url) {
+                throw "Shield Launcher $($state.Installed) is older than the minimum $($state.Minimum), and no update could be downloaded. Get the newest setup utility."
+            }
+            $null = Install-ShieldLauncherBinary -State $state -GameFolder $GameFolder
+            $installed = 1
+        }
+
         $null = Invoke-ShieldContentSync -GameFolder $GameFolder
-        return [pscustomobject]@{ Downloaded = 0 }
+        # Battle.net's Scan and Repair puts the game's own exe back, so this runs on every update
+        $null = Set-ShieldGameExeForClient -GameFolder $GameFolder
+        return [pscustomobject]@{ Downloaded = $installed }
     }
     # GitHub clients and the HMW launcher move to their newest release.
     $latest = [bool]($client -and ($client.ReleaseRepo -or $client.Source -eq 'hmw'))
@@ -4695,7 +4772,22 @@ function Get-GameClientUpdateCount {
             foreach ($file in @($record.Files)) { if (-not (Test-Path -LiteralPath ([string]$file.Target) -PathType Leaf)) { return 1 } }
             return 0
         }
-        'shield' { $status = Invoke-ShieldLauncherHeadless -GameFolder $GameFolder; if (-not $status.Ok) { throw $(if ($status.Error) { $status.Error } else { 'Shield''s launcher could not check.' }) }; return [int]([bool]($status.Download -gt 0 -or $status.LauncherUpdate)) }
+        'shield' {
+            # The launcher's self-updater is off, so the binary is compared with our release here;
+            # the content check still says what it would download (client, support mod, Target Range).
+            $state = $null
+            try { $state = Get-ShieldLauncherUpdateState -GameFolder $GameFolder -Client $Client } catch { Write-Verbose $_.Exception.Message }
+            $binary = [bool]($state -and ($state.Available -or $state.Required))
+
+            try { $status = Invoke-ShieldLauncherHeadless -GameFolder $GameFolder }
+            catch { if ($binary) { return 1 }; throw }
+            if (-not $status.Ok) {
+                $reason = if ($status.Error) { $status.Error } else { 'Shield''s launcher could not check.' }
+                if ($binary) { return 1 }
+                throw $reason
+            }
+            return [int]([bool]($status.Download -gt 0 -or $binary))
+        }
         'hmw' {
             $record = Read-ClientRecord -GameFolder $GameFolder -ClientId $Client.Id
             $installedVersion = if ($record -and $record.ReleaseTag) { [string]$record.ReleaseTag } else { $Client.ReleaseTag }
@@ -4809,6 +4901,161 @@ function Remove-GameClient {
 # ==========================================
 # GAMES: PROJECT BO4 (SHIELD) AND HORIZONMW LAUNCHERS
 # ==========================================
+# The launcher's content manifest: the client dll, the support mod and Target Range. Upstream's
+# release publishes it, and the launcher reads the URL from content-url.txt beside its exe. Its
+# built-in default is "none", so without that file the check fails and nothing can be synced.
+function Set-ShieldContentManifest {
+    param([Parameter(Mandatory)][string]$LauncherDir)
+    $default = 'https://github.com/NotNierPea/shield-launcher/releases/download/content/manifest.json'
+    $path = Join-Path $LauncherDir 'content-url.txt'
+    # A value that is already there is a deliberate choice (a mirror, or "none" to switch the
+    # checks off), so it is never overwritten.
+    if (Test-Path -LiteralPath $path -PathType Leaf) {
+        $current = [string](Get-Content -LiteralPath $path -TotalCount 1 -ErrorAction SilentlyContinue)
+        if ($current.Trim()) { return $path }
+    }
+    Set-Content -LiteralPath $path -Value $default -Encoding ASCII -Force
+    return $path
+}
+
+# The launcher's own release. The setup utility owns the binary: the launcher's self-updater is
+# deliberately off, so this manifest (version, exe, SHA-256, the minimum the utility needs) is the
+# only thing that can replace Shield_Launcher.exe. CODHQ_SHIELD_LAUNCHER_MANIFEST overrides the
+# address, which is how the update path is exercised against a locally served release.
+function Get-ShieldLauncherRelease {
+    param($Client = $null)
+    $url = [string]$env:CODHQ_SHIELD_LAUNCHER_MANIFEST
+    if (-not $url -and $Client) { $url = [string]$Client.LauncherManifest }
+    if (-not $url) { $url = 'https://github.com/LarkTheStar/codhq-shield-launcher/releases/latest/download/launcher-manifest.json' }
+    if ($url -eq 'none') { return $null }
+    if ($url -notmatch '^https?://') { throw "The launcher manifest address isn't an http(s) URL: $url" }
+
+    $response = Invoke-RestMethod -Uri $url -Headers @{ 'User-Agent' = 'CallOfDutyHQ-SetupUtility/1.1' } -TimeoutSec 30
+    $release = [pscustomobject]@{
+        Version = [string]$response.version; Url = [string]$response.url; Sha256 = ([string]$response.sha256).ToLowerInvariant()
+        Minimum = [string]$response.minimum; Notes = [string]$response.notes }
+    if (-not $release.Version) { throw "The launcher manifest at $url has no version." }
+    if ($release.Url -and $release.Url -notmatch '^https?://') { throw "The launcher manifest points outside http(s): $($release.Url)" }
+    if ($release.Url -and $release.Sha256 -notmatch '^[0-9a-f]{64}$') { throw "The launcher manifest has no usable SHA-256 for $($release.Version)." }
+    return $release
+}
+
+# A version is the upstream base (its first three numbers), then where the build comes from: a
+# name (the "codhq" of 1.1.4-codhq.1, the "cb" of CB's 1.1.4-cb.26) or nothing at all, with the
+# numbers that follow it as the counter (a fourth number counts as an unlabelled build's).
+function Split-ClientVersion {
+    param([string]$Version)
+    $parts = ([string]$Version).Trim().ToLowerInvariant() -split '-', 2
+    $numbers = @([regex]::Matches($parts[0], '\d+') | ForEach-Object { [int64]$_.Value })
+    $base = @([int64]0, [int64]0, [int64]0)
+    for ($i = 0; $i -lt 3 -and $i -lt $numbers.Count; $i++) { $base[$i] = $numbers[$i] }
+    $label = ''
+    $counter = @()
+    if ($parts.Count -gt 1) {
+        $label = ([regex]::Match($parts[1], '^[a-z]+')).Value
+        $counter = @([regex]::Matches($parts[1], '\d+') | ForEach-Object { [int64]$_.Value })
+    } elseif ($numbers.Count -gt 3) {
+        $counter = @($numbers[3..($numbers.Count - 1)])
+    }
+    # Our own builds outrank every other build of the same upstream base (CB's -cb.<n>, an
+    # unlabelled 1.1.4.26), so a PC still on another fork is offered ours; the plain upstream
+    # build is below both. A newer upstream base always wins, so nothing is ever downgraded.
+    $rank = if ($label -eq 'codhq') { 2 } elseif ($label) { 1 } else { 0 }
+    return [pscustomobject]@{ Base = $base; Label = $label; Counter = @($counter); Rank = $rank }
+}
+
+function Compare-ClientVersion {
+    param([string]$Left, [string]$Right)
+    $a = Split-ClientVersion -Version $Left
+    $b = Split-ClientVersion -Version $Right
+    for ($i = 0; $i -lt 3; $i++) {
+        if ($a.Base[$i] -ne $b.Base[$i]) { return $(if ($a.Base[$i] -lt $b.Base[$i]) { -1 } else { 1 }) }
+    }
+    if ($a.Rank -ne $b.Rank) { return $(if ($a.Rank -lt $b.Rank) { -1 } else { 1 }) }
+    if ($a.Rank -eq 1 -and $a.Label -ne $b.Label) { return [Math]::Sign([string]::CompareOrdinal($a.Label, $b.Label)) }
+    $count = [Math]::Max($a.Counter.Count, $b.Counter.Count)
+    for ($i = 0; $i -lt $count; $i++) {
+        $x = if ($i -lt $a.Counter.Count) { $a.Counter[$i] } else { 0 }
+        $y = if ($i -lt $b.Counter.Count) { $b.Counter[$i] } else { 0 }
+        if ($x -ne $y) { return $(if ($x -lt $y) { -1 } else { 1 }) }
+    }
+    return 0
+}
+
+# What the installed launcher reports, machine-readably: "--version" prints "codhq <version>";
+# the exe's version resource is the fallback when it cannot be asked.
+function Get-ShieldLauncherVersion {
+    param([Parameter(Mandatory)][string]$GameFolder)
+    $exe = Get-ShieldLauncherPath -GameFolder $GameFolder
+    if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { return '' }
+
+    if (-not (Test-SandboxMode)) {
+        $temp = [IO.Path]::GetTempFileName()
+        try {
+            $process = Start-Process -FilePath $exe -ArgumentList '--version' -WindowStyle Hidden -PassThru -RedirectStandardOutput $temp
+            if ($process.WaitForExit(10000)) {
+                $line = [string](Get-Content -LiteralPath $temp -TotalCount 1 -ErrorAction SilentlyContinue)
+                if ($line -match '^\s*codhq\s+(\S+)') { return $Matches[1] }
+            } else { try { $process.Kill() } catch { Write-Verbose 'The launcher did not answer its version check.' } }
+        } catch { Write-Verbose "Could not ask the launcher its version: $($_.Exception.Message)" }
+        finally { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
+    }
+
+    try { return [string](Get-Item -LiteralPath $exe).VersionInfo.ProductVersion } catch { return '' }
+}
+
+function Get-ShieldLauncherUpdateState {
+    param([Parameter(Mandatory)][string]$GameFolder, $Client = $null)
+    $state = [pscustomobject]@{ Installed = (Get-ShieldLauncherVersion -GameFolder $GameFolder); Latest = ''; Minimum = ''
+        Available = $false; Required = $false; Url = ''; Sha256 = ''; Error = '' }
+    if (-not $state.Installed) { $state.Error = 'Shield_Launcher.exe is not installed.'; return $state }
+
+    try { $release = Get-ShieldLauncherRelease -Client $Client } catch { $state.Error = $_.Exception.Message; return $state }
+    if ($null -eq $release) { return $state }
+
+    $state.Latest = $release.Version
+    $state.Url = $release.Url
+    $state.Sha256 = $release.Sha256
+    $state.Minimum = if ($release.Minimum) { $release.Minimum } elseif ($Client -and $Client.LauncherMinimum) { [string]$Client.LauncherMinimum } else { '' }
+    $state.Required = [bool]($state.Minimum -and (Compare-ClientVersion $state.Installed $state.Minimum) -lt 0)
+    $state.Available = [bool]($state.Url -and (Compare-ClientVersion $release.Version $state.Installed) -gt 0)
+    return $state
+}
+
+# Downloads our exe, checks the published SHA-256 against it, keeps the old one as .previous and
+# puts it back if the new binary does not report the version it should.
+function Install-ShieldLauncherBinary {
+    param([Parameter(Mandatory)]$State, [Parameter(Mandatory)][string]$GameFolder)
+    $exe = Get-ShieldLauncherPath -GameFolder $GameFolder
+    if (@(Get-Process -Name 'Shield_Launcher' -ErrorAction SilentlyContinue).Count -gt 0) {
+        throw 'Shield Launcher is running. Close it, then update again.'
+    }
+
+    $temp = Join-Path ([IO.Path]::GetTempPath()) ('codhq-shield-' + [guid]::NewGuid().ToString('N') + '.exe')
+    try {
+        Write-Info "Downloading Shield Launcher $($State.Latest) (the setup utility owns the launcher, so its own updater stays off) ..."
+        Download-FileWithProgress -Url $State.Url -Destination $temp -Label "Shield Launcher $($State.Latest)"
+        $sha = Get-FileSha256 -Path $temp
+        if ($sha -ne $State.Sha256) { throw "The downloaded launcher does not match its SHA-256 ($sha), so it was not installed." }
+
+        $backup = $exe + '.previous'
+        Copy-Item -LiteralPath $exe -Destination $backup -Force
+        try {
+            Copy-Item -LiteralPath $temp -Destination $exe -Force
+            $now = Get-ShieldLauncherVersion -GameFolder $GameFolder
+            if ($now -and (Compare-ClientVersion $now $State.Latest) -lt 0) { throw "The new launcher still reports $now instead of $($State.Latest)." }
+        } catch {
+            Copy-Item -LiteralPath $backup -Destination $exe -Force -ErrorAction SilentlyContinue
+            throw "$($_.Exception.Message) The previous launcher was put back."
+        }
+
+        Write-Ok "Shield Launcher $($State.Latest) is installed."
+        return $State.Latest
+    } finally {
+        Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function Get-ShieldLauncherPath { param([Parameter(Mandatory)][string]$GameFolder) Join-Path $GameFolder 'project-bo4\launcher\Shield_Launcher.exe' }
 
 # Runs Shield's launcher without its window: --check reports what it would download,
@@ -4825,6 +5072,7 @@ function Invoke-ShieldLauncherHeadless {
     }
     if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Shield's launcher is missing ($exe). Install Project BO4 again." }
     $launcherDir = Split-Path -Parent $exe
+    $null = Set-ShieldContentManifest -LauncherDir $launcherDir
     $log = Join-Path $launcherDir 'content-sync.log'
     Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
     $process = Start-Process -FilePath $exe -ArgumentList $(if ($Sync) { '--sync' } else { '--check' }) -WorkingDirectory $launcherDir -WindowStyle Hidden -PassThru
@@ -4868,6 +5116,66 @@ function Invoke-ShieldContentSync {
     return $result
 }
 
+# Shield's content package carries project-bo4/launcher/exe.zip: the BlackOps4.exe its client
+# loads, which the guide tells players to replace by hand. Install puts it in place, because
+# Battle.net's game update replaced the executable the client can load; the player's own file
+# is backed up first (-Protect) and Remove restores it.
+function Install-ShieldGameExe {
+    param([Parameter(Mandatory)][string]$GameFolder, [string]$PackagePath = '')
+    $result = [pscustomobject]@{ Replaced = $false; Reason = ''; Package = ''; Target = ''; Size = 0; Sha256 = ''; PreviousSha256 = ''; Backup = '' }
+    if (-not $PackagePath) { $PackagePath = Join-Path $GameFolder 'project-bo4\launcher\exe.zip' }
+    $result.Package = $PackagePath
+    $target = Join-Path $GameFolder 'BlackOps4.exe'
+    $result.Target = $target
+    if (-not (Test-Path -LiteralPath $PackagePath -PathType Leaf)) { $result.Reason = 'missing'; return $result }
+    if (@(Get-Process -Name 'BlackOps4' -ErrorAction SilentlyContinue).Count -gt 0) { $result.Reason = 'running'; return $result }
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $stage = Join-Path $GameFolder ('.codhq-exe-' + [guid]::NewGuid().ToString('n') + '.tmp')
+    $archive = [IO.Compression.ZipFile]::OpenRead($PackagePath)
+    try {
+        $entry = @($archive.Entries | Where-Object { (($_.FullName -split '[\\/]')[-1]) -ieq 'BlackOps4.exe' }) | Select-Object -First 1
+        if ($null -eq $entry) { $result.Reason = 'no-exe'; return $result }
+        # a placeholder or a truncated download is not something to put in a game folder
+        if ($entry.Length -lt 1MB) { $result.Reason = 'too-small'; return $result }
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $stage, $true)
+        $result.Size = (Get-Item -LiteralPath $stage).Length
+        $result.Sha256 = Get-FileSha256 -Path $stage
+        if (Test-Path -LiteralPath $target -PathType Leaf) {
+            $result.PreviousSha256 = Get-FileSha256 -Path $target
+            if ($result.PreviousSha256 -eq $result.Sha256) { $result.Reason = 'current'; return $result }
+        }
+        # the player's own build is kept, once, where Remove restores it from
+        $backup = Join-Path (Join-Path (Get-ClientBackupRoot -GameFolder $GameFolder -ClientId 'shield') 'protect') 'BlackOps4.exe'
+        if ((Test-Path -LiteralPath $target -PathType Leaf) -and -not (Test-Path -LiteralPath $backup -PathType Leaf)) {
+            $null = New-Item -ItemType Directory -Path (Split-Path -Parent $backup) -Force
+            Copy-Item -LiteralPath $target -Destination $backup -Force -ErrorAction Stop
+            $result.Backup = $backup
+        }
+        Copy-FileAtomically -Source $stage -Destination $target
+        $result.Replaced = $true
+        $result.Reason = 'installed'
+        return $result
+    } finally {
+        $archive.Dispose()
+        if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+# What an install or an update says about the exe step, so a skipped one is never silent.
+function Set-ShieldGameExeForClient {
+    param([Parameter(Mandatory)][string]$GameFolder)
+    $exe = Install-ShieldGameExe -GameFolder $GameFolder
+    switch ($exe.Reason) {
+        'installed' { Write-Ok "Put the BlackOps4.exe Shield's client loads in place. Yours is backed up; Remove puts it back." }
+        'current' { Write-Info "BlackOps4.exe already is the build Shield's client loads." }
+        'running' { Write-Warn 'Black Ops 4 is running, so its exe was left alone. Close the game and press Update to put the build Shield''s client loads in place.' }
+        'missing' { Write-Info "Shield's game exe comes with its content (project-bo4\launcher\exe.zip); press Update once the launcher's download has finished if the client does not load." }
+        default { Write-Warn "Shield's game exe could not be used ($($exe.Reason)). Replace BlackOps4.exe by hand with the one in project-bo4\launcher\exe.zip." }
+    }
+    return $exe
+}
+
 function Get-HmwLatestRelease {
     $info = Invoke-RestMethod -Uri 'https://api.horizonmw.org/downloads/latest' -Headers @{ 'User-Agent' = 'CallOfDutyHQ-SetupUtility/1.1' } -TimeoutSec 30
     $url = [string]$info.fileUrl
@@ -4896,6 +5204,830 @@ function Complete-HmwSetup {
     $launcher = Join-Path (Join-Path (Get-ClientAppDataRoot) $Client.AppData) 'HMW Launcher.exe'
     if (Test-SandboxMode) { Write-Host "[SANDBOX] Would open: $launcher" -ForegroundColor DarkYellow; return }
     if (Test-Path -LiteralPath $launcher -PathType Leaf) { Start-Process -FilePath $launcher -WorkingDirectory (Split-Path -Parent $launcher); Write-Ok 'HMW Launcher opened.' }
+}
+
+# ==========================================
+# GAMES: BATTLE.NET (BLACK OPS 4 IS NOT SOLD ON STEAM)
+# ==========================================
+# Black Ops 4 is not on Steam: Battle.net installs it, and Battle.net's own Agent is the
+# local HTTP service (127.0.0.1) its Install button talks to. The utility queues the
+# install through that same Agent, so nobody has to download a batch file, edit a path
+# in it or run a command-line tool: product viper, the language the player picked, the
+# folder they picked, then the progress the Agent reports. The gigabytes are downloaded
+# by Battle.net itself, so closing this window never stops the download.
+#
+# The protocol is documented on wowdev.wiki ("Agent"): GET /agent for the session
+# token, POST /install to register the product, POST /install/<uid> to finalise it,
+# POST /update/<uid> to start the download, GET /install/<uid> for progress.
+
+# Where Windows records that Battle.net is installed: its uninstall entry (which is what
+# names a custom folder such as D:\Battle.net) and Battle.net's own key. Both registry
+# views and HKCU are read, and the uninstall entry's DisplayIcon is used because its
+# InstallLocation is sometimes empty.
+function Get-BattleNetRegisteredExecutable {
+    $candidates = @()
+    foreach ($key in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Battle.net',
+                       'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Battle.net',
+                       'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Battle.net')) {
+        try {
+            $entry = Get-ItemProperty -LiteralPath $key -ErrorAction Stop
+            $location = [string]$entry.InstallLocation
+            if (-not [string]::IsNullOrWhiteSpace($location)) { $candidates += (Join-Path $location 'Battle.net.exe') }
+            $icon = ([string]$entry.DisplayIcon) -replace ',\s*-?\d+$', ''
+            if (-not [string]::IsNullOrWhiteSpace($icon)) { $candidates += $icon.Trim('"') }
+        } catch { }
+    }
+    foreach ($key in @('HKLM:\SOFTWARE\Blizzard Entertainment\Battle.net',
+                       'HKLM:\SOFTWARE\WOW6432Node\Blizzard Entertainment\Battle.net',
+                       'HKCU:\Software\Blizzard Entertainment\Battle.net')) {
+        try {
+            $entry = Get-ItemProperty -LiteralPath $key -ErrorAction Stop
+            foreach ($name in @('InstallPath', 'InstallLocation', 'InstallDir', 'Path')) {
+                $value = [string]$entry.$name
+                if (-not [string]::IsNullOrWhiteSpace($value)) { $candidates += (Join-Path $value 'Battle.net.exe') }
+            }
+        } catch { }
+    }
+    foreach ($candidate in $candidates) {
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+    }
+    return ''
+}
+
+# Battle.net is not always in Program Files: the folders it uses by default are tried
+# first, then wherever Windows records that it really is.
+function Get-BattleNetExecutable {
+    foreach ($root in @(${env:ProgramFiles(x86)}, $env:ProgramFiles)) {
+        if ([string]::IsNullOrWhiteSpace($root)) { continue }
+        $exe = Join-Path $root 'Battle.net\Battle.net.exe'
+        if (Test-Path -LiteralPath $exe -PathType Leaf) { return $exe }
+    }
+    return (Get-BattleNetRegisteredExecutable)
+}
+
+# A leftover key is not an install: Battle.net leaves its HKCU key (and its Agent folder)
+# behind when it is removed, which would make the setup panel skip its own install step
+# on a PC with no client at all. Only an executable found above counts.
+function Test-BattleNetInstalled { return [bool](Get-BattleNetExecutable) }
+
+function Get-BattleNetAgentDirectory { return (Join-Path $env:ProgramData 'Battle.net\Agent') }
+
+# The Agent runs from Agent.<build>\Agent.exe under ProgramData. The plain Agent.exe and
+# the newest numbered build are both accepted; the version in the folder name wins.
+function Get-BattleNetAgentExecutable {
+    param([string]$AgentDirectory = '')
+    if (-not $AgentDirectory) { $AgentDirectory = Get-BattleNetAgentDirectory }
+    $direct = Join-Path $AgentDirectory 'Agent.exe'
+    $found = [System.Collections.Generic.List[object]]::new()
+    foreach ($folder in @(Get-ChildItem -LiteralPath $AgentDirectory -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'Agent.*' })) {
+        $exe = Join-Path $folder.FullName 'Agent.exe'
+        if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { continue }
+        $number = 0
+        $null = [int]::TryParse(($folder.Name -replace '^Agent\.', ''), [ref]$number)
+        $found.Add([pscustomobject]@{ Path = $exe; Version = $number; Written = $folder.LastWriteTime })
+    }
+    if ($found.Count -gt 0) {
+        $sorted = @($found | Sort-Object Version, Written -Descending)
+        return $sorted[0].Path
+    }
+    if (Test-Path -LiteralPath $direct -PathType Leaf) { return $direct }
+    return ''
+}
+
+# The port the Agent listens on, for the Agent process that is already running. The
+# NetTCPIP module is asked first; netstat answers on machines without it.
+function Get-BattleNetListeningPort {
+    param([Parameter(Mandatory)][int]$ProcessId, [int]$TimeoutSeconds = 0)
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    while ($true) {
+        $port = 0
+        try {
+            foreach ($connection in @(Get-NetTCPConnection -State Listen -OwningProcess $ProcessId -ErrorAction Stop)) {
+                $port = [int]$connection.LocalPort
+                if ($port -gt 0) { break }
+            }
+        } catch { }
+        if ($port -le 0) {
+            try {
+                foreach ($line in @(& netstat -ano -p tcp 2>$null)) {
+                    if ($line -match '^\s*TCP\s+\S+:(\d+)\s+\S+\s+LISTENING\s+(\d+)\s*$' -and [int]$Matches[2] -eq $ProcessId) { $port = [int]$Matches[1]; break }
+                }
+            } catch { }
+        }
+        if ($port -gt 0) { return $port }
+        if ([DateTime]::UtcNow -ge $deadline) { break }
+        Start-Sleep -Milliseconds 250
+    }
+    return 0
+}
+
+# Agent logs print the address it listens on (127.0.0.1:<port>), which is the fallback
+# when the process is gone by the time its port is looked for.
+function Get-BattleNetAgentPortFromLog {
+    param([string]$LogDirectory)
+    if ([string]::IsNullOrWhiteSpace($LogDirectory) -or -not (Test-Path -LiteralPath $LogDirectory -PathType Container)) { return 0 }
+    $logs = @(Get-ChildItem -LiteralPath $LogDirectory -Filter 'Agent-*.log' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 3)
+    foreach ($log in $logs) {
+        $lines = @(Get-Content -LiteralPath $log.FullName -Tail 500 -ErrorAction SilentlyContinue)
+        for ($index = $lines.Count - 1; $index -ge 0; $index--) {
+            $line = [string]$lines[$index]
+            if ($line -match '127\.0\.0\.1:(\d{2,5})') { return [int]$Matches[1] }
+            if ($line -match '(?i)\bport\b[^0-9]{0,12}(\d{2,5})') { return [int]$Matches[1] }
+        }
+    }
+    return 0
+}
+
+# Agent.dat and the newest Agent-*.log both carry the session token as
+# "authorization: <token>"; this is the fallback when /agent cannot be asked yet.
+function Get-BattleNetAgentTokenFromFiles {
+    param([string]$AgentDirectory = '')
+    if (-not $AgentDirectory) { $AgentDirectory = Get-BattleNetAgentDirectory }
+    $pattern = '(?i)authorization["'']?\s*[:=]\s*["'']?([0-9A-Za-z._-]{8,})'
+    $dat = Join-Path $AgentDirectory 'Agent.dat'
+    if (Test-Path -LiteralPath $dat -PathType Leaf) {
+        try {
+            $bytes = [IO.File]::ReadAllBytes($dat)
+            $length = [Math]::Min($bytes.Length, 65536)
+            $text = [Text.Encoding]::ASCII.GetString($bytes, 0, $length)
+            $match = [regex]::Match($text, $pattern)
+            if ($match.Success) { return $match.Groups[1].Value }
+        } catch { }
+    }
+    $logs = @(Get-ChildItem -LiteralPath (Join-Path $AgentDirectory 'Logs') -Filter 'Agent-*.log' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 3)
+    foreach ($log in $logs) {
+        $text = ''
+        try { $text = [IO.File]::ReadAllText($log.FullName) } catch { continue }
+        $matches = [regex]::Matches($text, $pattern)
+        if ($matches.Count -gt 0) { return $matches[$matches.Count - 1].Groups[1].Value }
+    }
+    return ''
+}
+
+# One request to the Agent. Never throws: the caller decides what a failure means, and
+# the token is passed in a header only (it is never logged, saved or put in a record).
+function Invoke-BattleNetAgentCall {
+    param([Parameter(Mandatory)][string]$Base, [Parameter(Mandatory)][string]$Path, [string]$Token = '',
+          [string]$Method = 'Get', $Body = $null, [int]$TimeoutSeconds = 30)
+    $headers = @{ 'User-Agent' = 'phoenix-agent/1.0' }
+    if ($Token) { $headers['Authorization'] = $Token }
+    $arguments = @{ Uri = ($Base.TrimEnd('/') + $Path); Method = $Method; Headers = $headers; TimeoutSec = $TimeoutSeconds; ErrorAction = 'Stop' }
+    if ($null -ne $Body) {
+        $arguments['Body'] = $(if ($Body -is [string]) { $Body } else { ConvertTo-Json -InputObject $Body -Depth 8 -Compress })
+        $arguments['ContentType'] = 'application/json'
+    }
+    try {
+        $data = Invoke-RestMethod @arguments
+        # Battle.net's Agent reports its own refusals as an "error" code in a 200 answer
+        # (no entitlement, a folder it will not use, ...): that is a failure, not data.
+        if ($null -ne $data -and $null -ne $data.PSObject.Properties['error'] -and [int]$data.error -gt 0) {
+            return [pscustomobject]@{ Ok = $false; Status = 200; Data = $data; Error = (ConvertTo-Json -InputObject $data -Depth 6 -Compress) }
+        }
+        return [pscustomobject]@{ Ok = $true; Status = 200; Data = $data; Error = '' }
+    } catch {
+        $status = 0; $text = ''
+        $response = $null
+        try { $response = $_.Exception.Response } catch { }
+        if ($response) {
+            try { $status = [int]$response.StatusCode } catch { }
+            try { $text = [string]$_.ErrorDetails.Message } catch { }
+            if (-not $text) {
+                try {
+                    $stream = $response.GetResponseStream()
+                    if ($stream) { $reader = New-Object IO.StreamReader($stream); $text = $reader.ReadToEnd(); $reader.Dispose() }
+                } catch { }
+            }
+        }
+        $message = if ([string]::IsNullOrWhiteSpace($text)) { $_.Exception.Message } else { $text }
+        return [pscustomobject]@{ Ok = $false; Status = $status; Data = $null; Error = $message }
+    }
+}
+
+function Get-BattleNetAgentToken {
+    param([string]$Base = '', [string]$AgentDirectory = '')
+    if (-not $AgentDirectory) { $AgentDirectory = Get-BattleNetAgentDirectory }
+    if ($Base) {
+        $call = Invoke-BattleNetAgentCall -Base $Base -Path '/agent' -TimeoutSeconds 10
+        if ($call.Ok -and $null -ne $call.Data -and $null -ne $call.Data.PSObject.Properties['authorization']) {
+            $token = [string]$call.Data.authorization
+            if ($token) { return $token }
+        }
+    }
+    return (Get-BattleNetAgentTokenFromFiles -AgentDirectory $AgentDirectory)
+}
+
+# Attaches to the Agent Battle.net already runs, or starts one with the switch Battle.net
+# uses for it (--internalclienttools). -NoStart is for status checks: looking at the
+# panel must never launch a process.
+function Get-BattleNetAgent {
+    param([string]$AgentBase = '', [string]$Token = '', [switch]$NoStart, [int]$TimeoutSeconds = 20)
+    $agentDirectory = Get-BattleNetAgentDirectory
+    $result = [pscustomobject]@{ Base = ''; Port = 0; Token = ''; ProcessId = 0; Owned = $false; AgentPath = ''; LogDirectory = (Join-Path $agentDirectory 'Logs') }
+    # A given base (tests, or pointing the utility at an Agent of your own) skips the
+    # process and log lookups entirely.
+    if ($AgentBase) { $result.Base = $AgentBase.TrimEnd('/'); $result.Token = $Token; return $result }
+    $running = @(Get-Process -Name 'Agent' -ErrorAction SilentlyContinue)
+    if ($running.Count -gt 0) {
+        $result.ProcessId = [int]$running[0].Id
+        $result.Port = Get-BattleNetListeningPort -ProcessId $result.ProcessId -TimeoutSeconds 0
+        if ($result.Port -le 0) { $result.Port = Get-BattleNetAgentPortFromLog -LogDirectory $result.LogDirectory }
+        if ($result.Port -le 0) { $result.Port = 1120 }
+    } else {
+        if ($NoStart) { return $null }
+        $agentPath = Get-BattleNetAgentExecutable -AgentDirectory $agentDirectory
+        if (-not $agentPath) { throw "Battle.net's Agent was not found. Install Battle.net from https://download.battle.net/en-us/?platform=windows, sign in, then try again." }
+        $result.AgentPath = $agentPath
+        $started = Start-Process -FilePath $agentPath -ArgumentList '--internalclienttools' -PassThru -ErrorAction Stop
+        $result.Owned = $true
+        $result.ProcessId = [int]$started.Id
+        $result.Port = Get-BattleNetListeningPort -ProcessId $result.ProcessId -TimeoutSeconds $TimeoutSeconds
+        if ($result.Port -le 0) { throw "Battle.net's Agent did not answer on 127.0.0.1. Open Battle.net, sign in, then try again." }
+    }
+    $result.Base = 'http://127.0.0.1:' + $result.Port
+    $result.Token = Get-BattleNetAgentToken -Base $result.Base -AgentDirectory $agentDirectory
+    return $result
+}
+
+# What the setup panel asks: is Battle.net installed, is it running, is it signed in.
+function Get-BattleNetSession {
+    param([string]$AgentBase = '', [string]$Token = '')
+    $session = [pscustomobject]@{ Installed = $false; Executable = ''; Running = $false; SignedIn = $false; Base = ''; Error = '' }
+    $session.Executable = Get-BattleNetExecutable
+    $session.Installed = Test-BattleNetInstalled
+    if (-not $session.Installed) { $session.Error = 'Battle.net is not installed.'; return $session }
+    try {
+        $agent = Get-BattleNetAgent -NoStart -AgentBase $AgentBase -Token $Token
+        if ($null -eq $agent) { $session.Error = 'Battle.net is not running.'; return $session }
+        $session.Running = $true
+        $session.Base = $agent.Base
+        $check = Invoke-BattleNetAgentCall -Base $agent.Base -Path '/agent' -Token $agent.Token -TimeoutSeconds 8
+        if ($check.Ok) { $session.SignedIn = $true }
+        else { $session.Error = if ([string]::IsNullOrWhiteSpace($check.Error)) { 'Battle.net is not answering yet.' } else { $check.Error } }
+    } catch { $session.Error = $_.Exception.Message }
+    return $session
+}
+
+# The three bodies the Agent expects. The language is the one picked in the panel
+# (English (US) until then), never the guide's lowercase "enus", which breaks the install.
+function New-BattleNetInstallBody {
+    param([Parameter(Mandatory)][string]$Uid, [Parameter(Mandatory)][string]$GameFolder, [string]$Locale = 'enUS', [string]$Region = 'us')
+    $patchHost = '{0}.patch.battle.net' -f $Region
+    return [pscustomobject]@{
+        Queue = @{
+            uid = $Uid
+            instructions_patch_url = ('http://' + $patchHost + ':1119/' + $Uid)
+            instructions_product = 'NGDP'
+            monitor_pid = $PID
+            priority = @{ insert_at_head = $true; value = 900 }
+        }
+        Finalize = @{
+            finalized = $true
+            game_dir = $GameFolder
+            language = @($Locale)
+            selected_locale = $Locale
+            selected_asset_locale = $Locale
+            shortcut = 'all'
+        }
+        Start = @{ uid = $Uid; priority = @{ insert_at_head = $true; value = 699 } }
+    }
+}
+
+# Best effort: the Agent estimates the install size before anything is downloaded, so an
+# obviously too-small drive is caught first. A build that does not answer is not an error.
+function Get-BattleNetInstallSize {
+    param([Parameter(Mandatory)][string]$Base, [Parameter(Mandatory)][string]$Uid, [string]$Token = '')
+    foreach ($path in @(('/size_estimate?uid=' + $Uid), ('/size_estimate/' + $Uid), '/size_estimate')) {
+        $call = Invoke-BattleNetAgentCall -Base $Base -Path $path -Token $Token -TimeoutSeconds 15
+        if (-not $call.Ok -or $null -eq $call.Data) { continue }
+        foreach ($name in @('install_size', 'total_size', 'download_size', 'size')) {
+            $property = $call.Data.PSObject.Properties[$name]
+            if ($property -and [int64]$property.Value -gt 0) { return [int64]$property.Value }
+        }
+    }
+    return 0
+}
+
+function Get-FreeSpaceBytes {
+    param([Parameter(Mandatory)][string]$Folder)
+    try {
+        $root = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($Folder))
+        return [int64]([IO.DriveInfo]::new($root)).AvailableFreeSpace
+    } catch { return -1 }
+}
+
+function Get-BattleNetInstallError {
+    param([Parameter(Mandatory)]$Call, [string]$Step = 'install')
+    if ([int]$Call.Status -in @(401, 403)) { return "Battle.net refused the request to $Step (not signed in). Open Battle.net, update it, sign in, then try again." }
+    $text = [string]$Call.Error
+    if ($text.Length -gt 400) { $text = $text.Substring(0, 400) + '...' }
+    if ([string]::IsNullOrWhiteSpace($text)) { return "Battle.net refused the request to $Step." }
+    return "Battle.net refused the request to $Step`: $text"
+}
+
+# The game's language lives in Battle.net's own launch options for the product (VIPR for
+# Black Ops 4). Always written, so a previous choice cannot leave the install on enus.
+function Set-BattleNetProductLocale {
+    param([string]$Product = 'VIPR', [string]$Locale = 'enUS')
+    if ([string]::IsNullOrWhiteSpace($Product)) { $Product = 'VIPR' }
+    if ([string]::IsNullOrWhiteSpace($Locale)) { $Locale = 'enUS' }
+    $key = 'HKCU:\Software\Blizzard Entertainment\Battle.net\Launch Options\' + $Product
+    if (Test-SandboxMode) {
+        Write-Host "[SANDBOX] Would set $key LOCALE and LOCALE_AUDIO to $Locale" -ForegroundColor DarkYellow
+        return $true
+    }
+    try {
+        if (-not (Test-Path -LiteralPath $key)) { $null = New-Item -Path $key -Force -ErrorAction Stop }
+        Set-ItemProperty -LiteralPath $key -Name 'LOCALE' -Value $Locale -ErrorAction Stop
+        Set-ItemProperty -LiteralPath $key -Name 'LOCALE_AUDIO' -Value $Locale -ErrorAction Stop
+    } catch {
+        Write-Warn "Battle.net's launch options for $Product were not set to $Locale`: $($_.Exception.Message)"
+        return $false
+    }
+    return $true
+}
+
+# Watches the download the Agent runs. A 401/403 means Battle.net itself took the
+# install over (it keeps downloading), which is success for us, not a failure.
+function Wait-BattleNetInstall {
+    param([Parameter(Mandatory)][string]$Base, [Parameter(Mandatory)][string]$Uid, [string]$Token = '', [int]$WatchMinutes = 360, [int]$PollSeconds = 2)
+    $state = [pscustomobject]@{ Complete = $false; HandedOver = $false; Percent = 0; Playable = $false; Error = '' }
+    $activity = 'Installing Call of Duty: Black Ops 4'
+    $deadline = [DateTime]::UtcNow.AddMinutes($WatchMinutes)
+    $logged = -10
+    $failures = 0
+    while ([DateTime]::UtcNow -lt $deadline) {
+        Start-Sleep -Seconds $PollSeconds
+        Invoke-UiPump
+        $poll = Invoke-BattleNetAgentCall -Base $Base -Path ('/install/' + $Uid) -Token $Token -TimeoutSeconds 30
+        if (-not $poll.Ok) {
+            if ([int]$poll.Status -in @(401, 403, 404)) { $state.HandedOver = $true; $state.Error = [string]$poll.Error; Write-Progress -Activity $activity -Completed; return $state }
+            $failures++
+            if ($failures -ge 5) { $state.HandedOver = $true; $state.Error = [string]$poll.Error; Write-Progress -Activity $activity -Completed; return $state }
+            continue
+        }
+        $failures = 0
+        $data = $poll.Data
+        $progress = 0.0
+        if ($null -ne $data -and $null -ne $data.PSObject.Properties['progress']) { $progress = [double]$data.progress }
+        $state.Percent = [int][Math]::Max(0, [Math]::Min(100, [Math]::Round($progress * 100)))
+        if ($null -ne $data -and $null -ne $data.PSObject.Properties['playable']) { $state.Playable = [bool]$data.playable }
+        $complete = $false
+        if ($null -ne $data -and $null -ne $data.PSObject.Properties['download_complete']) { $complete = [bool]$data.download_complete }
+        $status = 'Download: {0}%{1}' -f $state.Percent, $(if ($state.Playable) { ' (playable)' } else { '' })
+        Write-Progress -Activity $activity -Status $status -PercentComplete $state.Percent
+        if ($state.Percent -ge ($logged + 10)) { Write-Info ('Battle.net download: ' + $status); $logged = $state.Percent }
+        if ($complete -or $state.Percent -ge 100) {
+            $state.Complete = $true
+            Write-Progress -Activity $activity -Completed
+            return $state
+        }
+    }
+    Write-Progress -Activity $activity -Completed
+    $state.HandedOver = $true
+    $state.Error = 'Battle.net is still downloading; watch it in Battle.net.'
+    return $state
+}
+
+# Queues the game in Battle.net. Nothing of the game itself is downloaded by this
+# utility: the request only tells Battle.net what to install, where and in which
+# language, and then the progress is shown while Battle.net does the work.
+function Invoke-BattleNetInstall {
+    param([Parameter(Mandatory)]$Game, [Parameter(Mandatory)][string]$GameFolder, [int]$WatchMinutes = 360, [string]$AgentBase = '', [string]$Token = '', [string]$Locale = '')
+    $spec = $Game.BattleNet
+    if ($null -eq $spec) { throw "$($Game.Name) is not installed through Battle.net." }
+    $uid = [string]$spec.Uid
+    # The language the player picked in the panel (English (US) until they pick another).
+    $locale = if ([string]::IsNullOrWhiteSpace($Locale)) { Get-CatalogGameLocale -Game $Game } else { $Locale }
+    $folder = [IO.Path]::GetFullPath($GameFolder).TrimEnd('\')
+    $result = [pscustomobject]@{ Ok = $false; Complete = $false; HandedOver = $false; Percent = 0; Folder = $folder; Locale = $locale; Error = '' }
+    if (Test-CatalogGameFolder -Game $Game -Folder $folder) {
+        Write-Ok "$($Game.Name) is already in $folder; nothing to install."
+        $result.Ok = $true; $result.Complete = $true; return $result
+    }
+    if (Test-SandboxMode) {
+        Write-Host "[SANDBOX] Would queue $uid ($locale) into $folder in Battle.net, then watch its progress." -ForegroundColor DarkYellow
+        $result.Ok = $true; $result.Complete = $true; return $result
+    }
+    if (-not (Test-Path -LiteralPath $folder -PathType Container)) { $null = New-Item -ItemType Directory -Path $folder -Force }
+    $items = @(Get-ChildItem -LiteralPath $folder -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '.codhq-*' })
+    if ($items.Count -gt 0) { throw "$folder already has $($items.Count) item(s) in it. Battle.net installs into an empty folder: pick an empty one with Change folder. Nothing was changed." }
+    if (-not (Test-BattleNetInstalled)) { throw "Battle.net is not installed. Install it from $($spec.GetUrl), sign in, then try again." }
+    $agent = Get-BattleNetAgent -AgentBase $AgentBase -Token $Token
+    if (-not $agent.Token) { throw "Battle.net is not signed in. Open Battle.net, update it and log in, then try again. Keeping Battle.net open until it's done is the only requirement." }
+    $session = Invoke-BattleNetAgentCall -Base $agent.Base -Path '/agent' -Token $agent.Token -TimeoutSeconds 10
+    if (-not $session.Ok) { throw (Get-BattleNetInstallError -Call $session -Step 'read the Battle.net session') }
+    $region = 'us'
+    if ($null -ne $session.Data -and $null -ne $session.Data.PSObject.Properties['region']) {
+        $candidate = ([string]$session.Data.region).ToLowerInvariant()
+        if ($candidate -in @('us', 'eu', 'kr', 'tw', 'cn')) { $region = $candidate }
+    }
+    $size = Get-BattleNetInstallSize -Base $agent.Base -Uid $uid -Token $agent.Token
+    if ($size -gt 0) {
+        $free = Get-FreeSpaceBytes -Folder $folder
+        Write-Info ('Battle.net reports {0:N1} GB for this install; {1:N1} GB is free in {2}.' -f ($size / 1GB), ($free / 1GB), $folder)
+        if ($free -ge 0 -and $free -lt $size) { throw "There is not enough free space for $($Game.Name): Battle.net needs about $([Math]::Ceiling($size / 1GB)) GB in $folder." }
+    }
+    $body = New-BattleNetInstallBody -Uid $uid -GameFolder $folder -Locale $locale -Region $region
+    Write-Info "Queuing $($Game.Name) in Battle.net: product $uid, language $locale, folder $folder."
+    $queued = Invoke-BattleNetAgentCall -Base $agent.Base -Path '/install' -Token $agent.Token -Method 'Post' -Body $body.Queue
+    if (-not $queued.Ok) { throw (Get-BattleNetInstallError -Call $queued -Step 'queue the install') }
+    $finalized = Invoke-BattleNetAgentCall -Base $agent.Base -Path ('/install/' + $uid) -Token $agent.Token -Method 'Post' -Body $body.Finalize
+    if (-not $finalized.Ok) { throw (Get-BattleNetInstallError -Call $finalized -Step 'set the folder and language') }
+    $started = Invoke-BattleNetAgentCall -Base $agent.Base -Path ('/update/' + $uid) -Token $agent.Token -Method 'Post' -Body $body.Start
+    if (-not $started.Ok -and [int]$started.Status -notin @(0, 403, 404)) { Write-Warn "Battle.net did not confirm the start ($($started.Error)); watching the install anyway." }
+    $null = Set-BattleNetProductLocale -Product $spec.RegistryProduct -Locale $locale
+    Write-Ok 'Queued. Battle.net downloads the game now: this window can be closed, and pausing or resuming happens in Battle.net.'
+    $watch = Wait-BattleNetInstall -Base $agent.Base -Uid $uid -Token $agent.Token -WatchMinutes $WatchMinutes
+    $result.Percent = $watch.Percent; $result.Complete = $watch.Complete; $result.HandedOver = $watch.HandedOver; $result.Error = $watch.Error
+    $result.Ok = ($watch.Complete -or $watch.HandedOver)
+    if ($watch.Complete) { Write-Ok 'Done! The game is ready to download; restart Battle.net to see its progress.' }
+    elseif ($watch.HandedOver) { Write-Info "Battle.net has the install: $(if ($watch.Error) { $watch.Error } else { 'watch it in Battle.net.' })" }
+    return $result
+}
+
+function Open-BattleNetDownload {
+    $url = 'https://download.battle.net/en-us/?platform=windows'
+    if (Test-SandboxMode) { Write-Host "[SANDBOX] Would open: $url" -ForegroundColor DarkYellow; return }
+    try { $null = Start-Process -FilePath $url; Write-Ok "Opened $url" } catch { Write-Warn "Open this address yourself: $url" }
+}
+
+function Start-BattleNetClient {
+    $exe = Get-BattleNetExecutable
+    if (-not $exe) { Open-BattleNetDownload; return }
+    if (Test-SandboxMode) { Write-Host "[SANDBOX] Would start: $exe" -ForegroundColor DarkYellow; return }
+    try { $null = Start-Process -FilePath $exe; Write-Ok 'Battle.net opened. Sign in there, then use Check again.' } catch { Write-Warn "Battle.net was not started: $($_.Exception.Message)" }
+}
+
+# The guide's own recovery when the tool fails: close Battle.net completely, delete the
+# files in C:\ProgramData\Battle.net\Agent\Agent.XXXX\Logs, then start it again.
+function Reset-BattleNetAgent {
+    if (Test-SandboxMode) { Write-Host '[SANDBOX] Would close Battle.net, clear its Agent logs and start it again.' -ForegroundColor DarkYellow; return }
+    if ((Read-Host "Close Battle.net, delete its Agent log files (the guide's fix when the tool fails) and start Battle.net again? [y/N]") -notmatch '^(y|yes)$') { Stop-Cancelled 'Nothing was changed.' }
+    foreach ($name in @('Battle.net', 'Agent', 'Battle.net Helper', 'Blizzard Error')) {
+        foreach ($process in @(Get-Process -Name $name -ErrorAction SilentlyContinue)) {
+            try {
+                $null = $process.CloseMainWindow()
+                Start-Sleep -Milliseconds 700
+                if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force -ErrorAction Stop }
+            } catch { }
+        }
+    }
+    Start-Sleep -Seconds 2
+    $agentDirectory = Get-BattleNetAgentDirectory
+    $removed = 0
+    foreach ($folder in @(Get-ChildItem -LiteralPath $agentDirectory -Directory -Filter 'Agent.*' -ErrorAction SilentlyContinue)) {
+        foreach ($log in @(Get-ChildItem -LiteralPath (Join-Path $folder.FullName 'Logs') -File -ErrorAction SilentlyContinue)) {
+            try { Remove-Item -LiteralPath $log.FullName -Force -ErrorAction Stop; $removed++ } catch { }
+        }
+    }
+    Write-Ok "Deleted $removed Battle.net Agent log file(s)."
+    $exe = Get-BattleNetExecutable
+    if ($exe) { $null = Start-Process -FilePath $exe; Write-Ok 'Battle.net started again. Sign in, then use Set up Black Ops 4 again.' }
+    else { Write-Info 'Start Battle.net yourself, sign in, then use Set up Black Ops 4 again.' }
+}
+
+# The folder dialog on its own, so a test can stand in for it the way it stands in for
+# Battle.net's Agent.
+function Show-CatalogFolderBrowser {
+    param([Parameter(Mandatory)]$Game, [string]$SelectedPath = '')
+    $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
+    $dialog.Description = "Select the $($Game.Name) folder"; $dialog.ShowNewFolderButton = [bool]$Game.AllowEmptyFolder
+    if ($SelectedPath) { $dialog.SelectedPath = $SelectedPath }
+    if ($dialog.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { return '' }
+    return $dialog.SelectedPath
+}
+
+# The folder picker, shared by the card's Change folder and the setup panel.
+function Select-CatalogGameFolder {
+    param([Parameter(Mandatory)]$Game)
+    $found = Find-CatalogGame -Game $Game
+    $chosen = Show-CatalogFolderBrowser -Game $Game -SelectedPath $(if ($found) { $found.Folder } else { '' })
+    if ([string]::IsNullOrWhiteSpace($chosen)) { Write-Info 'Folder selection cancelled.'; return '' }
+    $hasGame = Test-CatalogGameFolder -Game $Game -Folder $chosen
+    if (-not $hasGame -and -not $Game.AllowEmptyFolder) { throw "That folder does not contain $($Game.Name): none of $($Game.ValidFiles -join ', ') was found there." }
+    # A game that is unpacked into a folder of its own (United Offensive) waits for an
+    # empty one: anything already there would end up next to the game files.
+    if (-not $hasGame -and $Game.RequireEmptyFolder) {
+        $items = @(Get-ChildItem -LiteralPath $chosen -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '.codhq-*' })
+        if ($items.Count -gt 0) { throw "That folder already has $($items.Count) item(s) in it. $($Game.Name) is installed into an empty folder: pick an empty one. Nothing was downloaded." }
+    }
+    if (-not $hasGame) { Write-Info "That folder does not have $($Game.Name) yet; its setup puts the files there." }
+    if (Save-CatalogGameFolder -Id $Game.Id -Folder $chosen) { Write-Ok "$($Game.Name) folder saved: $chosen"; return $chosen }
+    return ''
+}
+
+# The languages the catalogue lists for the product (Battle.net's own list for it),
+# always written as Battle.net writes them; the guide's lowercase "enus" is never offered
+# or sent.
+function Get-BattleNetLanguageList {
+    param([Parameter(Mandatory)]$Game)
+    if ($null -eq $Game.BattleNet) { return @() }
+    return @($Game.BattleNet.Languages | Where-Object { $_ })
+}
+
+function Get-BattleNetLanguageName {
+    param([Parameter(Mandatory)]$Game, [string]$Locale = '')
+    foreach ($entry in @(Get-BattleNetLanguageList -Game $Game)) {
+        if ([string]$entry.Code -eq $Locale) { return [string]$entry.Name }
+    }
+    return $Locale
+}
+
+# The language picked for a game, or the catalogue's default. A saved value Battle.net no
+# longer offers falls back to the default instead of being sent.
+function Get-CatalogGameLocale {
+    param([Parameter(Mandatory)]$Game)
+    $default = 'enUS'
+    if ($null -ne $Game.BattleNet -and -not [string]::IsNullOrWhiteSpace([string]$Game.BattleNet.Locale)) { $default = [string]$Game.BattleNet.Locale }
+    $saved = ''
+    try {
+        $locales = (Get-AppSettings).Locales
+        if ($null -ne $locales) {
+            $property = $locales.PSObject.Properties[$Game.Id]
+            if ($null -ne $property) { $saved = [string]$property.Value }
+        }
+    } catch { }
+    # Case-insensitive on purpose, but the catalogue's own spelling is what comes back:
+    # a hand-edited "enus" in the settings file can never reach Battle.net.
+    foreach ($entry in @(Get-BattleNetLanguageList -Game $Game)) {
+        if ([string]::Equals([string]$entry.Code, $saved, [StringComparison]::OrdinalIgnoreCase)) { return [string]$entry.Code }
+    }
+    return $default
+}
+
+function Save-CatalogGameLocale {
+    param([Parameter(Mandatory)]$Game, [Parameter(Mandatory)][string]$Locale)
+    $match = @(Get-BattleNetLanguageList -Game $Game | Where-Object { [string]::Equals([string]$_.Code, $Locale, [StringComparison]::OrdinalIgnoreCase) }) | Select-Object -First 1
+    if ($null -eq $match) { throw "$Locale is not a language Battle.net offers for $($Game.Name). Pick one from the list." }
+    $settings = Get-AppSettings
+    $locales = [ordered]@{}
+    if ($null -ne $settings.Locales) { foreach ($property in $settings.Locales.PSObject.Properties) { $locales[$property.Name] = [string]$property.Value } }
+    $locales[$Game.Id] = [string]$match.Code
+    $settings.Locales = [pscustomobject]$locales
+    return (Save-AppSettings -Settings $settings)
+}
+
+# Step 4's text, used both when the panel is built and when the language picker changes.
+function Get-Bo4FolderDetail {
+    param([Parameter(Mandatory)]$Game, [string]$Folder = '')
+    $locale = Get-CatalogGameLocale -Game $Game
+    $language = Get-BattleNetLanguageName -Game $Game -Locale $locale
+    $where = if ($Folder) { 'Folder: ' + $Folder } else { 'Pick an empty folder (it is created if needed).' }
+    return ($where + [Environment]::NewLine + ('Language: {0} ({1}). Battle.net installs the game in this language.' -f $locale, $language))
+}
+
+# The six steps of the guide, with what is true right now. Nothing here changes anything:
+# the panel only reports, and each step's button is one of the actions below.
+function Get-Bo4SetupSteps {
+    param([Parameter(Mandatory)]$Game)
+    $steps = [System.Collections.Generic.List[object]]::new()
+    $steps.Add([pscustomobject]@{ Id = 'tool'; Number = 1; Title = 'Get the tool'
+        Detail = 'Nothing to download or extract: this CodHQ setup utility is the tool, and it does every step below itself.'
+        State = 'Done'; Buttons = @() })
+    $installed = Test-BattleNetInstalled
+    $steps.Add([pscustomobject]@{ Id = 'battlenet'; Number = 2; Title = 'Battle.net installed'
+        Detail = $(if ($installed) { 'Found on this PC.' } else { 'Install Battle.net client, update it and log in. (Required)' })
+        State = $(if ($installed) { 'Done' } else { 'To do' })
+        Buttons = $(if ($installed) { @() } else { @(@{ Label = 'Install Battle.net'; Action = 'getbnet' }) }) })
+    $session = $null
+    if ($installed) { $session = Get-BattleNetSession }
+    $signedIn = ($null -ne $session -and $session.SignedIn)
+    $sessionDetail = if (-not $installed) { 'Install Battle.net first.' }
+        elseif ($signedIn) { 'Battle.net is running and signed in. You can close this window later: keeping Battle.net open until the download is done is the only requirement.' }
+        elseif ($session.Running) { 'Battle.net is running but not signed in yet. Log in there, then press Check again.' }
+        else { 'Open Battle.net, update it and log in, then press Check again. Keeping Battle.net open until it is done is the only requirement.' }
+    $steps.Add([pscustomobject]@{ Id = 'session'; Number = 3; Title = 'Battle.net updated and signed in'
+        Detail = $sessionDetail
+        State = $(if (-not $installed) { 'Waiting' } elseif ($signedIn) { 'Done' } else { 'To do' })
+        Buttons = $(if (-not $installed) { @() } elseif ($signedIn) { @(@{ Label = 'Open Battle.net'; Action = 'openbnet' }) } else { @(@{ Label = 'Open Battle.net'; Action = 'openbnet' }, @{ Label = 'Check again'; Action = 'checkbnet' }) }) })
+    $folder = Get-CatalogGameFolder -Id $Game.Id
+    $hasGame = [bool]($folder -and (Test-CatalogGameFolder -Game $Game -Folder $folder))
+    $steps.Add([pscustomobject]@{ Id = 'folder'; Number = 4; Title = 'Where the game goes'
+        Detail = (Get-Bo4FolderDetail -Game $Game -Folder ([string]$folder))
+        State = $(if ($folder) { 'Done' } else { 'To do' })
+        Buttons = @(@{ Label = 'Choose folder'; Action = 'folder' }) })
+    $steps.Add([pscustomobject]@{ Id = 'install'; Number = 5; Title = 'Start the install'
+        Detail = $(if ($hasGame) { 'The game is in the folder above.' } elseif (-not $folder) { 'Choose the folder first.' } elseif (-not $signedIn) { 'Battle.net must be running and signed in first.' } else { ('Battle.net downloads the game itself (its Agent/CDN) in ' + (Get-CatalogGameLocale -Game $Game) + '. You do not need to keep this window open, and the download can be paused and resumed in Battle.net.') })
+        State = $(if ($hasGame) { 'Done' } elseif (-not $folder -or -not $signedIn) { 'Waiting' } else { 'To do' })
+        Buttons = $(if (-not $hasGame -and $folder -and $signedIn) { @(@{ Label = 'Install Black Ops 4'; Action = 'install' }) } else { @() }) })
+    $client = @($Game.Clients) | Select-Object -First 1
+    $clientInstalled = $false
+    if ($folder -and $null -ne $client) { $clientInstalled = Test-GameClientInstalled -GameFolder $folder -ClientId $client.Id }
+    $steps.Add([pscustomobject]@{ Id = 'client'; Number = 6; Title = 'Project BO4 client'
+        Detail = $(if ($clientInstalled) { 'Installed. Play Online or Offline on the card, then press Play Client in Shield''s launcher.' } elseif (-not $hasGame) { 'Available once the game is installed.' } else { 'Puts the build the client supports (and the LPC files) in place, with your own BlackOps4.exe and LPC backed up first, and downloads Shield''s client files (about 2.2 GB).' })
+        State = $(if ($clientInstalled) { 'Done' } elseif ($hasGame) { 'To do' } else { 'Waiting' })
+        Buttons = $(if (-not $clientInstalled -and $hasGame) { @(@{ Label = 'Install Project BO4 (Shield)'; Action = 'client' }) } else { @() }) })
+    return $steps.ToArray()
+}
+
+# The panel itself: one row per step, its state on the right, and its own action button.
+# A button closes the panel and hands its action back, so the caller runs it and shows
+# the panel again with fresh state (no long job runs inside a dialog loop).
+function New-Bo4SetupWindow {
+    param([Parameter(Mandatory)]$Game, [AllowEmptyCollection()][object[]]$Steps = @())
+    $global:Bo4SetupChoice = ''
+    $themeBrush = { param([string]$Key) Get-ThemeBrush $Key }
+    $win = New-Object System.Windows.Window
+    $win.Title = 'Set up ' + $Game.Name
+    $win.Width = 760; $win.MinWidth = 620; $win.MaxWidth = 980
+    $win.SizeToContent = 'Height'; $win.MaxHeight = 820
+    $win.ResizeMode = 'NoResize'; $win.ShowInTaskbar = $false
+    $win.FontFamily = 'Segoe UI'; $win.UseLayoutRounding = $true
+    $win.Background = & $themeBrush 'PopupBg'
+    if (($global:MainWindow -is [System.Windows.Window]) -and $global:MainWindow.IsVisible) {
+        $win.Owner = $global:MainWindow
+        $win.WindowStartupLocation = 'CenterOwner'
+        $themeName = [string]$global:ThemeName
+        if ([string]::IsNullOrWhiteSpace($themeName)) { $themeName = 'dark' }
+        foreach ($key in @($ThemePalettes[$themeName].Keys)) {
+            $brush = $global:MainWindow.Resources[$key]
+            if ($null -ne $brush) { $win.Resources[$key] = $brush }
+        }
+    } else { $win.WindowStartupLocation = 'CenterScreen' }
+    $scroll = New-Object System.Windows.Controls.ScrollViewer
+    $scroll.VerticalScrollBarVisibility = 'Auto'
+    # Without this the rows are measured at infinite width: the step text never wraps
+    # and the Done / To do / Waiting badge is pushed off the right edge of the panel.
+    $scroll.HorizontalScrollBarVisibility = 'Disabled'
+    $scroll.Margin = '26,22,26,18'
+    $stack = New-Object System.Windows.Controls.StackPanel
+    $scroll.Content = $stack
+    $win.Content = $scroll
+    $accentBar = New-Object System.Windows.Controls.Border
+    $accentBar.Width = 44; $accentBar.Height = 3; $accentBar.CornerRadius = '2'
+    $accentBar.Background = & $themeBrush 'Accent'; $accentBar.HorizontalAlignment = 'Left'; $accentBar.Margin = '0,0,0,14'
+    $null = $stack.Children.Add($accentBar)
+    $title = New-Object System.Windows.Controls.TextBlock
+    $title.Text = $Game.Name; $title.FontSize = 17; $title.FontWeight = 'Bold'
+    $title.Foreground = & $themeBrush 'TextPrimary'; $title.TextWrapping = 'Wrap'
+    $null = $stack.Children.Add($title)
+    $lead = New-Object System.Windows.Controls.TextBlock
+    $lead.Text = 'Black Ops 4 is not sold on Steam. The steps below are the install guide, in order: each one says what it needs, and nothing is downloaded until you start the install.'
+    $lead.FontSize = 12; $lead.TextWrapping = 'Wrap'; $lead.Margin = '0,6,0,16'
+    $lead.Foreground = & $themeBrush 'TextSecondary'
+    $null = $stack.Children.Add($lead)
+    $primaryStyle = if ($null -ne $global:MainWindow) { $global:MainWindow.TryFindResource('DialogPrimaryButton') } else { $null }
+    $secondaryStyle = if ($null -ne $global:MainWindow) { $global:MainWindow.TryFindResource('DialogSecondaryButton') } else { $null }
+    foreach ($step in $Steps) {
+        $row = New-Object System.Windows.Controls.Border
+        # The row and its state carry the step id, so a test (or a future feature) can
+        # find the row it is looking at by walking the window's tree.
+        $row.Tag = ('step:' + $step.Id)
+        $row.BorderThickness = '0,0,0,1'; $row.BorderBrush = & $themeBrush 'Border'
+        $row.Padding = '0,0,0,12'; $row.Margin = '0,0,0,12'
+        $inner = New-Object System.Windows.Controls.StackPanel
+        $head = New-Object System.Windows.Controls.DockPanel
+        $badge = New-Object System.Windows.Controls.TextBlock
+        $badge.Tag = ('state:' + $step.Id)
+        $badge.Text = [string]$step.State; $badge.FontSize = 11.5; $badge.FontWeight = 'SemiBold'
+        $stateKey = if ([string]$step.State -eq 'Done') { 'Green' } elseif ([string]$step.State -eq 'To do') { 'Accent' } else { 'TextMuted' }
+        $badge.Foreground = & $themeBrush $stateKey
+        [System.Windows.Controls.DockPanel]::SetDock($badge, 'Right')
+        $badge.VerticalAlignment = 'Center'
+        $null = $head.Children.Add($badge)
+        $heading = New-Object System.Windows.Controls.TextBlock
+        $heading.Text = ('{0}. {1}' -f $step.Number, $step.Title)
+        $heading.FontSize = 13.5; $heading.FontWeight = 'SemiBold'; $heading.TextWrapping = 'Wrap'
+        $heading.Foreground = & $themeBrush 'TextPrimary'
+        $null = $head.Children.Add($heading)
+        $null = $inner.Children.Add($head)
+        $detail = New-Object System.Windows.Controls.TextBlock
+        $detail.Text = [string]$step.Detail; $detail.FontSize = 12; $detail.TextWrapping = 'Wrap'
+        $detail.Margin = '0,4,0,0'; $detail.Foreground = & $themeBrush 'TextSecondary'
+        $null = $inner.Children.Add($detail)
+        $stepButtons = @($step.Buttons)
+        if ($stepButtons.Count -gt 0) {
+            $bar = New-Object System.Windows.Controls.StackPanel
+            $bar.Orientation = 'Horizontal'; $bar.Margin = '0,8,0,0'
+            $first = $true
+            foreach ($entry in $stepButtons) {
+                $button = New-Object System.Windows.Controls.Button
+                $button.Content = [string]$entry.Label
+                # The action and the window travel on the button itself: a handler that
+                # closed over them would outlive this function's scope, and a closure
+                # would not see the script's own functions when the click arrives.
+                $button.Tag = @{ Action = [string]$entry.Action; Panel = $win }
+                $button.Margin = '0,0,8,0'; $button.Padding = '12,4'
+                $style = if ($first -and $null -ne $primaryStyle) { $primaryStyle } else { $secondaryStyle }
+                if ($null -ne $style) { $button.Style = $style }
+                $button.Add_Click({ param($sender, $e) $global:Bo4SetupChoice = [string]$sender.Tag.Action; $sender.Tag.Panel.Close() })
+                $null = $bar.Children.Add($button)
+                $first = $false
+            }
+            $null = $inner.Children.Add($bar)
+        }
+        # Battle.net installs Black Ops 4 in one language, and the player picks it here:
+        # the choice is saved the moment it changes, so the install below uses it.
+        if ($step.Id -eq 'folder' -and $null -ne $Game.BattleNet) {
+            $languages = @(Get-BattleNetLanguageList -Game $Game)
+            if ($languages.Count -gt 1) {
+                $pickerLabel = New-Object System.Windows.Controls.TextBlock
+                $pickerLabel.Text = 'Language Battle.net installs the game in'
+                $pickerLabel.FontSize = 11.5; $pickerLabel.Margin = '0,10,0,0'
+                $pickerLabel.Foreground = & $themeBrush 'TextMuted'
+                $null = $inner.Children.Add($pickerLabel)
+                $picker = New-Object System.Windows.Controls.ComboBox
+                $picker.Tag = @{ Kind = 'locale'; Game = $Game; Detail = $detail; Languages = $languages }
+                $picker.MinWidth = 280; $picker.HorizontalAlignment = 'Left'
+                $picker.Margin = '0,4,0,0'; $picker.Padding = '8,3'
+                $picker.ToolTip = 'The language Battle.net installs Black Ops 4 in. Codes are written the way Battle.net writes them (enUS, deDE), never lowercase.'
+                $current = Get-CatalogGameLocale -Game $Game
+                for ($index = 0; $index -lt $languages.Count; $index++) {
+                    $null = $picker.Items.Add(('{0} ({1})' -f [string]$languages[$index].Name, [string]$languages[$index].Code))
+                    if ([string]$languages[$index].Code -eq $current) { $picker.SelectedIndex = $index }
+                }
+                $picker.Add_SelectionChanged({
+                    param($sender, $eventArgs)
+                    $context = $sender.Tag
+                    if ($sender.SelectedIndex -lt 0 -or $sender.SelectedIndex -ge $context.Languages.Count) { return }
+                    $code = [string]$context.Languages[$sender.SelectedIndex].Code
+                    $null = Save-CatalogGameLocale -Game $context.Game -Locale $code
+                    $context.Detail.Text = Get-Bo4FolderDetail -Game $context.Game -Folder ([string](Get-CatalogGameFolder -Id $context.Game.Id))
+                })
+                $null = $inner.Children.Add($picker)
+            }
+        }
+        $row.Child = $inner
+        $null = $stack.Children.Add($row)
+    }
+    $footer = New-Object System.Windows.Controls.Grid
+    $footer.Margin = '0,8,0,0'
+    $footer.ColumnDefinitions.Add((New-Object System.Windows.Controls.ColumnDefinition -Property @{ Width = 'Auto' }))
+    $footer.ColumnDefinitions.Add((New-Object System.Windows.Controls.ColumnDefinition -Property @{ Width = '*' }))
+    $footer.ColumnDefinitions.Add((New-Object System.Windows.Controls.ColumnDefinition -Property @{ Width = 'Auto' }))
+    $fix = New-Object System.Windows.Controls.Button
+    $fix.Name = 'Bo4SetupFix'
+    $fix.Content = 'Battle.net not working?'; $fix.Padding = '12,4'
+    $fix.Tag = @{ Action = 'bnetfix'; Panel = $win }
+    if ($null -ne $secondaryStyle) { $fix.Style = $secondaryStyle }
+    $fix.Add_Click({ param($sender, $e) $global:Bo4SetupChoice = [string]$sender.Tag.Action; $sender.Tag.Panel.Close() })
+    [System.Windows.Controls.Grid]::SetColumn($fix, 0)
+    $null = $footer.Children.Add($fix)
+    $close = New-Object System.Windows.Controls.Button
+    $close.Name = 'Bo4SetupClose'
+    $close.Content = 'Close'; $close.Padding = '12,4'; $close.MinWidth = 90
+    $close.Tag = @{ Action = ''; Panel = $win }
+    if ($null -ne $secondaryStyle) { $close.Style = $secondaryStyle }
+    $close.Add_Click({ param($sender, $e) $global:Bo4SetupChoice = ''; $sender.Tag.Panel.Close() })
+    [System.Windows.Controls.Grid]::SetColumn($close, 2)
+    $null = $footer.Children.Add($close)
+    $null = $stack.Children.Add($footer)
+    return $win
+}
+
+# Builds the panel and shows it modally; the clicked row's action comes back so the
+# caller can run it and show the panel again with fresh state. Without a main window
+# (a console run, or a test) the steps are written to the log instead.
+function Show-Bo4SetupDialog {
+    param([Parameter(Mandatory)]$Game, [AllowEmptyCollection()][object[]]$Steps = @())
+    $global:Bo4SetupChoice = ''
+    if ($null -eq $global:MainWindow) {
+        foreach ($step in $Steps) {
+            Write-Host ('[{0}] {1}. {2}' -f $step.State, $step.Number, $step.Title)
+            Write-Host ('      {0}' -f $step.Detail)
+        }
+        return ''
+    }
+    $win = New-Bo4SetupWindow -Game $Game -Steps $Steps
+    $null = $win.ShowDialog()
+    return [string]$global:Bo4SetupChoice
+}
+
+# The guide, executed: show the panel, run the one step that was chosen, show it again.
+function Invoke-Bo4Setup {
+    param([Parameter(Mandatory)]$Game)
+    $client = @($Game.Clients) | Select-Object -First 1
+    while ($true) {
+        $steps = @(Get-Bo4SetupSteps -Game $Game)
+        $choice = Show-Bo4SetupDialog -Game $Game -Steps $steps
+        if ([string]::IsNullOrWhiteSpace($choice)) { return }
+        if ($choice -eq 'getbnet') { Open-BattleNetDownload }
+        elseif ($choice -eq 'openbnet') { Start-BattleNetClient }
+        elseif ($choice -eq 'checkbnet') {
+            $session = Get-BattleNetSession
+            if ($session.SignedIn) { Write-Ok 'Battle.net is running and signed in.' }
+            elseif (-not $session.Installed) { Write-Warn 'Battle.net is not installed yet.' }
+            else { Write-Warn "Battle.net is not ready: $($session.Error)" }
+        }
+        elseif ($choice -eq 'bnetfix') { Reset-BattleNetAgent }
+        elseif ($choice -eq 'folder') { $null = Select-CatalogGameFolder -Game $Game }
+        elseif ($choice -eq 'install') {
+            $folder = Get-CatalogGameFolder -Id $Game.Id
+            if (-not $folder) { throw 'Choose the folder first.' }
+            $installed = Invoke-BattleNetInstall -Game $Game -GameFolder $folder
+            if ($installed.Complete -and $null -ne $client -and -not (Test-GameClientInstalled -GameFolder $folder -ClientId $client.Id)) {
+                if ((Read-Host "$($Game.Name) is downloaded. Install $($client.Name) now? It keeps your BlackOps4.exe and LPC backed up and puts the build the client supports in place. [Y/n]") -notmatch '^(n|no)$') {
+                    $null = Install-GameClient -GameId $Game.Id -ClientId $client.Id
+                }
+            }
+        }
+        elseif ($choice -eq 'client') {
+            $folder = Get-CatalogGameFolder -Id $Game.Id
+            if (-not $folder -or -not (Test-CatalogGameFolder -Game $Game -Folder $folder)) { throw "Install $($Game.Name) with Battle.net first (step 5)." }
+            $null = Install-GameClient -GameId $Game.Id -ClientId $client.Id
+        }
+        else { return }
+    }
 }
 
 # ==========================================
@@ -8220,21 +9352,22 @@ $global:GameActionMap = @{
         $web = if ($appId) { 'https://store.steampowered.com/app/' + $appId + '/' } else { $game.ProjectUrl }
         $null = Open-SteamUrl -Url $url -WebFallback $web
         Write-Ok "Opened $url" }
-    'folder' = { param($t) $game = Get-CatalogGame -Id $t.Game
-        $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
-        $dialog.Description = "Select the $($game.Name) folder"; $dialog.ShowNewFolderButton = [bool]$game.AllowEmptyFolder
-        $found = Find-CatalogGame -Game $game; if ($found) { $dialog.SelectedPath = $found.Folder }
-        if ($dialog.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { Write-Info 'Folder selection cancelled.'; return }
-        $hasGame = Test-CatalogGameFolder -Game $game -Folder $dialog.SelectedPath
-        if (-not $hasGame -and -not $game.AllowEmptyFolder) { throw "That folder does not contain $($game.Name): none of $($game.ValidFiles -join ', ') was found there." }
-        # A game that is unpacked into a folder of its own (United Offensive) waits for an
-        # empty one: anything already there would end up next to the game files.
-        if (-not $hasGame -and $game.RequireEmptyFolder) {
-            $items = @(Get-ChildItem -LiteralPath $dialog.SelectedPath -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '.codhq-*' })
-            if ($items.Count -gt 0) { throw "That folder already has $($items.Count) item(s) in it. $($game.Name) is installed into an empty folder: pick an empty one. Nothing was downloaded." }
-        }
-        if (-not $hasGame) { Write-Info "That folder does not have $($game.Name) yet; Install puts its files there." }
-        if (Save-CatalogGameFolder -Id $game.Id -Folder $dialog.SelectedPath) { Write-Ok "$($game.Name) folder saved: $($dialog.SelectedPath)" } }
+    # The picker itself lives in Select-CatalogGameFolder, because the Black Ops 4 setup
+    # panel has to offer the same choice without nesting one action inside another.
+    'folder' = { param($t) $null = Select-CatalogGameFolder -Game (Get-CatalogGame -Id $t.Game) }
+    'bo4setup' = { param($t) Invoke-Bo4Setup -Game (Get-CatalogGame -Id $t.Game) }
+    # The install on its own, once a folder has been picked (the panel's step 5).
+    'bnetinstall' = { param($t) $game = Get-CatalogGame -Id $t.Game
+        $folder = Get-CatalogGameFolder -Id $game.Id
+        if (-not $folder) { throw "Choose the folder first: $($game.BattleNet.SetupLabel) offers that." }
+        $null = Invoke-BattleNetInstall -Game $game -GameFolder $folder }
+    'bnetcheck' = { param($t) $null = Get-CatalogGame -Id $t.Game
+        $session = Get-BattleNetSession
+        if (-not $session.Installed) { Write-Warn 'Battle.net is not installed.' }
+        elseif ($session.SignedIn) { Write-Ok 'Battle.net is running and signed in.' }
+        else { Write-Warn "Battle.net is not ready: $($session.Error)" } }
+    # The guide's own recovery: close Battle.net, clear its Agent logs, start it again.
+    'bnetfix' = { param($t) Reset-BattleNetAgent }
     'install' = { param($t) $null = Install-GameClient -GameId $t.Game -ClientId $t.Client }
     # The server key setup on its own: the registry files are downloaded again, filled in
     # and added, without touching the gigabytes of game files.
@@ -8347,9 +9480,13 @@ function Get-GameClientButtons {
         } else {
             $conflict = @($client.Conflicts | Where-Object { Test-GameClientInstalled -GameFolder $GameFolder -ClientId $_ }) | Select-Object -First 1
             $need = @($client.Requires | Where-Object { -not (Test-GameClientInstalled -GameFolder $GameFolder -ClientId $_) }) | Select-Object -First 1
-            $tip = if ($conflict) { "Remove $(Get-CatalogClientName $conflict) first: both replace the same files." } elseif ($need) { "Install $(Get-CatalogClientName $need $Game) first: this goes on top of it." } elseif ($client.Description) { $client.Description } else { '' }
+            $gameMissing = [bool]($Game.NeedsGameFirst -and -not (Test-CatalogGameFolder -Game $Game -Folder $GameFolder))
+            $tip = if ($gameMissing) { "Install $($Game.Name) itself first: use $(if ($Game.BattleNet) { $Game.BattleNet.SetupLabel } else { 'Change folder' }) (Battle.net), then this goes on top of it." }
+                elseif ($conflict) { "Remove $(Get-CatalogClientName $conflict) first: both replace the same files." }
+                elseif ($need) { "Install $(Get-CatalogClientName $need $Game) first: this goes on top of it." }
+                elseif ($client.Description) { $client.Description } else { '' }
             $label = if ($client.Recommended) { "Install $($client.Name) (Recommended)" } else { "Install $($client.Name)" }
-            $buttons.Add([pscustomobject]@{ Label = $label; Action = 'install'; Game = $Game.Id; Client = $client.Id; Tip = $tip; Enabled = (-not $conflict -and -not $need) })
+            $buttons.Add([pscustomobject]@{ Label = $label; Action = 'install'; Game = $Game.Id; Client = $client.Id; Tip = $tip; Enabled = (-not $conflict -and -not $need -and -not $gameMissing) })
         }
     }
     foreach ($retired in @(Get-RetiredClientRecords -Game $Game -GameFolder $GameFolder)) {
@@ -8407,7 +9544,10 @@ function Update-GamesPage {
         $null = $header.Children.Add($pill)
         $null = $header.Children.Add((& $text ("{0}  ({1})" -f $game.Name, $game.Year) 'TextPrimary' 16 'Bold'))
         $null = $panel.Children.Add($header)
-        $where = if ($found) { "Folder: $($found.Folder)" } elseif ($game.Detect -in @('folder', 'none')) { 'Not on Steam: pick its folder with Change folder.' } else { 'Not found in your Steam libraries.' }
+        $where = if ($found) { "Folder: $($found.Folder)" }
+            elseif ($game.BattleNet) { 'Not sold on Steam: set it up here (Battle.net), or pick a folder you already have.' }
+            elseif ($game.Detect -in @('folder', 'none')) { 'Not on Steam: pick its folder with Change folder.' }
+            else { 'Not found in your Steam libraries.' }
         $line = & $text $where; $line.Margin = '0,4,0,0'; $null = $panel.Children.Add($line)
         if ($found) {
             foreach ($client in $game.Clients) {
@@ -8436,6 +9576,9 @@ function Update-GamesPage {
         if (-not $found -and ($game.ProjectUrl -or @($game.SteamAppIds).Count -gt 0)) {
             $null = $buttons.Children.Add((& $button $(if ($game.ProjectUrl) { 'Open project' } else { 'Get on Steam' }) @{ Action = 'steam'; Game = $game.Id }))
         } elseif ($game.ProjectUrl) { $null = $buttons.Children.Add((& $button 'Open project' @{ Action = 'steam'; Game = $game.Id })) }
+        if ($game.BattleNet -and -not ($found -and (Test-CatalogGameFolder -Game $game -Folder $found.Folder))) {
+            $null = $buttons.Children.Add((& $button $game.BattleNet.SetupLabel @{ Action = 'bo4setup'; Game = $game.Id } 'Walks through Battle.net from start to finish: install Battle.net, sign in, pick the folder, install the game, then Project BO4'))
+        }
         $null = $buttons.Children.Add((& $button 'Change folder' @{ Action = 'folder'; Game = $game.Id } 'Pick the game folder yourself'))
         if ($found -and $game.Available) {
             foreach ($entry in @(Get-GameClientButtons -Game $game -GameFolder $found.Folder)) {

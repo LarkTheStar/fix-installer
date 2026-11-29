@@ -13,7 +13,9 @@ $ErrorActionPreference = 'Stop'
 Import-Module Pester -MinimumVersion 5.5.0 -MaximumVersion 5.99.99
 
 $config = New-PesterConfiguration
-$config.Run.Path = Join-Path $PSScriptRoot 'install.Tests.ps1'
+# Two files: the utility itself, and the Black Ops 4 / Battle.net setup (which needs its
+# own loopback Agent stand-in).
+$config.Run.Path = @((Join-Path $PSScriptRoot 'install.Tests.ps1'), (Join-Path $PSScriptRoot 'bo4-battlenet.Tests.ps1'))
 $config.Run.PassThru = $true
 $config.Output.Verbosity = $Output
 $result = Invoke-Pester -Configuration $config

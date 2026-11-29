@@ -1,2 +1,15 @@
 # Built by tools/Build-Exe.ps1; published by .github/workflows/build-exe.yml.
 dist/
+
+# Local reference material for Black Ops 4, kept out of the repository: the third-party
+# Battle.net tool the setup utility replaces, and the game's own executable. Neither is
+# redistributed by this project and neither is read by it.
+/BNetInstaller.7z
+/BlackOps4.exe (pre 28.07.2026 update).7z
+
+# Working notes and the launcher fork's own clone: local only (CHECKPOINT.md says so).
+/AGENTS.md
+/CB.md
+/CHECKPOINT.md
+/HANDOFF.md
+/shield-fork/
