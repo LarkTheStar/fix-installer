@@ -4698,7 +4698,7 @@ function Install-GameClient {
         try { $launcherState = Get-ShieldLauncherUpdateState -GameFolder $GameFolder -Client $client } catch { Write-Verbose $_.Exception.Message }
         if ($launcherState -and ($launcherState.Available -or $launcherState.Required)) {
             try { $null = Install-ShieldLauncherBinary -State $launcherState -GameFolder $GameFolder }
-            catch { Write-Warn "Shield Launcher $($launcherState.Installed) is in place, but our $($launcherState.Latest) could not be installed: $($_.Exception.Message). Press Update to try again." }
+            catch { Write-Warn "Shield Launcher $(if ($launcherState.Known) { $launcherState.Installed } else { 'in place' }) is installed, but our $($launcherState.Latest) could not be put in its place: $($_.Exception.Message). Press Update to try again." }
         } elseif ($launcherState -and $launcherState.Error) {
             Write-Warn "Could not check for our launcher build ($($launcherState.Error)); the one the package ships is in place. Press Update to try again."
         }
@@ -4982,7 +4982,15 @@ function Compare-ClientVersion {
     return 0
 }
 
-# What the installed launcher reports, machine-readably: "--version" prints "codhq <version>";
+# The version token out of the launcher's own --version line ("codhq v1.1.4-codhq.1"), or '' when the
+# line says something else. Kept apart from the process call so the parse can be tested on its own.
+function ConvertFrom-ShieldLauncherVersionLine {
+    param([AllowNull()][string]$Line)
+    if ($Line -match '^\s*codhq\s+(\S+)') { return $Matches[1] }
+    return ''
+}
+
+# What the installed launcher reports, machine-readably: "--version" prints "codhq v<version>";
 # the exe's version resource is the fallback when it cannot be asked.
 function Get-ShieldLauncherVersion {
     param([Parameter(Mandatory)][string]$GameFolder)
@@ -4995,7 +5003,8 @@ function Get-ShieldLauncherVersion {
             $process = Start-Process -FilePath $exe -ArgumentList '--version' -WindowStyle Hidden -PassThru -RedirectStandardOutput $temp
             if ($process.WaitForExit(10000)) {
                 $line = [string](Get-Content -LiteralPath $temp -TotalCount 1 -ErrorAction SilentlyContinue)
-                if ($line -match '^\s*codhq\s+(\S+)') { return $Matches[1] }
+                $reported = ConvertFrom-ShieldLauncherVersionLine -Line $line
+                if ($reported) { return $reported }
             } else { try { $process.Kill() } catch { Write-Verbose 'The launcher did not answer its version check.' } }
         } catch { Write-Verbose "Could not ask the launcher its version: $($_.Exception.Message)" }
         finally { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
@@ -5007,8 +5016,15 @@ function Get-ShieldLauncherVersion {
 function Get-ShieldLauncherUpdateState {
     param([Parameter(Mandatory)][string]$GameFolder, $Client = $null)
     $state = [pscustomobject]@{ Installed = (Get-ShieldLauncherVersion -GameFolder $GameFolder); Latest = ''; Minimum = ''
-        Available = $false; Required = $false; Url = ''; Sha256 = ''; Error = '' }
-    if (-not $state.Installed) { $state.Error = 'Shield_Launcher.exe is not installed.'; return $state }
+        Known = $false; Available = $false; Required = $false; Url = ''; Sha256 = ''; Error = '' }
+    # The file, not the version, decides whether a launcher is installed: CB's build has no CLI to
+    # answer "--version" and no usable version resource, and an existing launcher that reports
+    # nothing is one to replace, never a missing one or a current one.
+    if (-not (Test-Path -LiteralPath (Get-ShieldLauncherPath -GameFolder $GameFolder) -PathType Leaf)) {
+        $state.Error = 'Shield_Launcher.exe is not installed.'
+        return $state
+    }
+    $state.Known = [bool]$state.Installed
 
     try { $release = Get-ShieldLauncherRelease -Client $Client } catch { $state.Error = $_.Exception.Message; return $state }
     if ($null -eq $release) { return $state }
@@ -5017,8 +5033,10 @@ function Get-ShieldLauncherUpdateState {
     $state.Url = $release.Url
     $state.Sha256 = $release.Sha256
     $state.Minimum = if ($release.Minimum) { $release.Minimum } elseif ($Client -and $Client.LauncherMinimum) { [string]$Client.LauncherMinimum } else { '' }
-    $state.Required = [bool]($state.Minimum -and (Compare-ClientVersion $state.Installed $state.Minimum) -lt 0)
-    $state.Available = [bool]($state.Url -and (Compare-ClientVersion $release.Version $state.Installed) -gt 0)
+    # A version that cannot be read is below the floor we cannot prove it clears, but it is never
+    # "required" on a guess; it is simply offered ours, which is what a CB install needs.
+    $state.Required = [bool]($state.Known -and $state.Minimum -and (Compare-ClientVersion $state.Installed $state.Minimum) -lt 0)
+    $state.Available = [bool]($state.Url -and (-not $state.Known -or (Compare-ClientVersion $release.Version $state.Installed) -gt 0))
     return $state
 }
 
@@ -5794,7 +5812,7 @@ function Get-Bo4SetupSteps {
     $signedIn = ($null -ne $session -and $session.SignedIn)
     $sessionDetail = if (-not $installed) { 'Install Battle.net first.' }
         elseif ($signedIn) { 'Battle.net is running and signed in. You can close this window later: keeping Battle.net open until the download is done is the only requirement.' }
-        elseif ($session.Running) { 'Battle.net is running but not signed in yet. Log in there, then press Check again.' }
+        elseif ($session.Running) { 'Battle.net is running but not signed in yet. Log in there, then press Check again. Keeping Battle.net open until it is done is the only requirement.' }
         else { 'Open Battle.net, update it and log in, then press Check again. Keeping Battle.net open until it is done is the only requirement.' }
     $steps.Add([pscustomobject]@{ Id = 'session'; Number = 3; Title = 'Battle.net updated and signed in'
         Detail = $sessionDetail

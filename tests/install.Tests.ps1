@@ -3249,6 +3249,35 @@ Describe 'Shield launcher update' {
         [IO.File]::ReadAllText($script:exePath + '.previous') | Should -Be 'old launcher'
     }
 
+    It 'offers our build to a launcher that reports no version at all' {
+        # CB's launcher answers nothing: no --version line and no usable version resource. The file
+        # is there, so it is an older launcher to replace, not a missing one.
+        $null = New-ShieldRelease
+        Mock Get-ShieldLauncherVersion { '' }
+        Test-Path -LiteralPath $script:exePath -PathType Leaf | Should -BeTrue
+        $state = Get-ShieldLauncherUpdateState -GameFolder $script:gameFolder -Client $script:shieldClient
+        $state.Error | Should -BeNullOrEmpty
+        $state.Known | Should -BeFalse
+        $state.Latest | Should -Be '1.1.4-codhq.1'
+        $state.Available | Should -BeTrue
+        $state.Required | Should -BeFalse
+        $state.Url | Should -Not -BeNullOrEmpty
+    }
+
+    It 'counts a pending launcher for the update badge, per installed build' {
+        # Get-GameClientUpdateCount, not just the state: this is what the card's Update badge and
+        # the Auto-update setting act on. The content check is mocked ready, so only the binary counts.
+        $null = New-ShieldRelease
+        Mock Invoke-ShieldLauncherHeadless { [pscustomobject]@{ Ok = $true; Ready = $true; Download = 0; LauncherUpdate = $false; Synced = $false; Error = ''; Log = @() } }
+        $expected = [ordered]@{ '' = 1; '1.1.4-cb.26' = 1; '1.1.4.26' = 1; '1.1.4' = 1; '1.1.4-codhq.0' = 1; '1.1.4-codhq.1' = 0; '1.1.4-codhq.27' = 0; '1.1.5' = 0 }
+        foreach ($installed in $expected.Keys) {
+            $script:installedVersion = $installed
+            Mock Get-ShieldLauncherVersion { $script:installedVersion }
+            $count = Get-GameClientUpdateCount -Client $script:shieldClient -GameFolder $script:gameFolder
+            $count | Should -Be $expected[$installed] -Because "installed launcher is '$installed'"
+        }
+    }
+
     It 'requires our build when the manifest raises the floor above CB''s' {
         $null = New-ShieldRelease -Minimum '1.1.4-codhq.1'
         $script:installedVersion = '1.1.4-cb.26'
@@ -3318,6 +3347,43 @@ Describe 'Shield launcher update' {
         $behind = Get-ShieldLauncherUpdateState -GameFolder $script:gameFolder -Client $script:shieldClient
         $behind.Required | Should -BeTrue
         $behind.Available | Should -BeFalse
+    }
+
+    It 'parses the version token out of the line the released exe prints' {
+        # the exact line the built launcher answers, as observed from the real exe
+        ConvertFrom-ShieldLauncherVersionLine -Line 'codhq v1.1.4-codhq.1' | Should -Be 'v1.1.4-codhq.1'
+        ConvertFrom-ShieldLauncherVersionLine -Line "codhq v1.1.4-codhq.1`r`n" | Should -Be 'v1.1.4-codhq.1'
+        ConvertFrom-ShieldLauncherVersionLine -Line '  codhq 1.1.4-codhq.27  ' | Should -Be '1.1.4-codhq.27'
+        ConvertFrom-ShieldLauncherVersionLine -Line 'Project BO4 launcher 1.1.4' | Should -Be ''
+        ConvertFrom-ShieldLauncherVersionLine -Line '' | Should -Be ''
+    }
+
+    It 'gates the version the exe reports against the manifest minimum' {
+        # the installed string is what the parse above makes of the real exe's answer, not a literal
+        $script:installedVersion = ConvertFrom-ShieldLauncherVersionLine -Line 'codhq v1.1.4-codhq.1'
+        Mock Get-ShieldLauncherVersion { $script:installedVersion }
+        $script:installedVersion | Should -Be 'v1.1.4-codhq.1'
+
+        foreach ($minimum in @('1.1.4-codhq.1', '1.1.4')) {
+            $null = New-ShieldRelease -Version '1.1.4-codhq.1' -Minimum $minimum
+            $state = Get-ShieldLauncherUpdateState -GameFolder $script:gameFolder -Client $script:shieldClient
+            $state.Installed | Should -Be 'v1.1.4-codhq.1'
+            $state.Minimum | Should -Be $minimum
+            $state.Required | Should -BeFalse -Because "$minimum is not above the installed build"
+            $state.Available | Should -BeFalse -Because "$minimum names no build newer than the installed one"
+            Compare-ClientVersion $state.Installed $state.Minimum | Should -BeGreaterOrEqual 0
+        }
+
+        $null = New-ShieldRelease -Version '1.1.4-codhq.2' -Minimum '1.1.4-codhq.2'
+        $higher = Get-ShieldLauncherUpdateState -GameFolder $script:gameFolder -Client $script:shieldClient
+        $higher.Minimum | Should -Be '1.1.4-codhq.2'
+        $higher.Required | Should -BeTrue -Because 'a minimum above the installed build has to be refused'
+        Compare-ClientVersion $higher.Installed $higher.Minimum | Should -BeLessThan 0
+
+        # the naming order the gate relies on: plain 1.1.4 and CB's build sit below ours
+        Compare-ClientVersion $script:installedVersion '1.1.4' | Should -BeGreaterThan 0
+        Compare-ClientVersion '1.1.4' $script:installedVersion | Should -BeLessThan 0
+        Compare-ClientVersion '1.1.4-cb.26' $script:installedVersion | Should -BeLessThan 0
     }
 
     It 'reports a missing launcher and an unreachable manifest without throwing' {

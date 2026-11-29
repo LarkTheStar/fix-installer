@@ -50,10 +50,16 @@ That single run proves the whole path the release workflow reuses.
 
 | Harness | Command | Expected | What it proves |
 |---|---|---|---|
-| Installer suite | `powershell -NoProfile -ExecutionPolicy Bypass -File tests/Invoke-Tests.ps1 -Output Normal` | **277/277** | `install.ps1` behaves, including the launcher code, the 13 launcher-update tests and the 6 game-exe tests |
-| Installer suite (PowerShell 7) | `%TEMP%\pwsh7\pwsh.exe -NoProfile -File tests/Invoke-Tests.ps1` | **277/277** | the same suite under the shell `.github/workflows/tests.yml` also runs |
+| Installer suite | `powershell -NoProfile -ExecutionPolicy Bypass -File tests/Invoke-Tests.ps1 -Output Normal` | **283/283** | `install.ps1` behaves, including the launcher code, the launcher-update and game-exe tests |
+| Installer suite (PowerShell 7) | `%TEMP%\pwsh7\pwsh.exe -NoProfile -File tests/Invoke-Tests.ps1` | **283/283** | the same suite under the shell `.github/workflows/tests.yml` also runs |
 | Launcher update (in the suite, offline) | `Invoke-Pester tests/install.Tests.ps1 -FullNameFilter '*Shield launcher update*'` | **13/13** | manifest, version order, offer/required, install, wrong hash, running guard, rollback, content order, auto-update gate |
-| BO4 panel (real GUI) | `powershell -NoProfile -STA -ExecutionPolicy Bypass -File dist/Check-Bo4Panel.ps1` | **12/12** | the BO4 panel renders and writes `Locales.bo4` |
+| BO4 panel (real GUI) | `powershell -NoProfile -STA -ExecutionPolicy Bypass -File dist/Check-Bo4Panel.ps1` | **59/59** | six rows and their badges, the guide's steps 1–5, the Agent reset, an unclipped footer, `enUS` by default and `Locales.bo4 = deDE` after picking German; captures in `dist` |
+| Launcher build (Release x64) | `powershell -NoProfile -ExecutionPolicy Bypass -File tools/build-launcher.ps1` (in `shield-fork/codhq-shield-launcher`) | builds | premake action follows the installed MSVC; `Shield_Launcher.exe` and `Launch Project BO4.exe` produced |
+| Launcher version + product (real exe) | `powershell -NoProfile -ExecutionPolicy Bypass -File tools/smoke-launcher.ps1` | **passes** | the exe prints `codhq v1.1.4-codhq.1` and its version resource says `CodHQ Shield Launcher` |
+| Upstream sync | `powershell -NoProfile -ExecutionPolicy Bypass -File tools/sync-upstream.ps1` (throwaway clone) | exit 0 | merges NotNierPea `a98f7f9`, keeps this fork's page, builds x64, smoke passes; a native conflict is refused |
+| Launcher `--check` version line | `powershell -NoProfile -ExecutionPolicy Bypass -File dist/Check-LauncherSyncLog.ps1` | **6/6** | the real exe in a throwaway game folder writes `launcher v1.1.4-codhq.1` as the first line of `content-sync.log`, offline, with `LOCALAPPDATA` inside the same folder |
+| Installer version gate | `powershell -NoProfile -ExecutionPolicy Bypass -File dist/Check-LauncherVersionGate.ps1` | **10/10** | the installer's own `Get-ShieldLauncherVersion`/`Get-ShieldLauncherUpdateState` accept the observed string at minimum `1.1.4-codhq.1`, require a higher one, and order plain `1.1.4`/CB below ours |
+| Installer version gate (in CI) | part of `tests/Invoke-Tests.ps1` — `Describe 'Shield launcher update'`, the `parses the version token…` and `gates the version the exe reports…` tests | **2 new tests** | the same gate runs offline with every build: `ConvertFrom-ShieldLauncherVersionLine` reads `codhq v1.1.4-codhq.1`, and the state function accepts an equal/plain minimum and refuses a higher one |
 | Installer update path | `dist/Test-InstallerUpdate.ps1` (scratch) | **17/17** | manifest → compare → download → verify → swap → rollback |
 | Mods matrix | scratch harness over `zip_archive`/`mods` | **18/18** | good/bad zips, lifecycle, persistence |
 | Release workflow | `powershell -NoProfile -ExecutionPolicy Bypass -File dist/Test-ReleaseWorkflow.ps1` | **21/21** | tag gate, manifest, asset names, `--verify-tag`, latest, gitignore |
@@ -82,8 +88,16 @@ so they now execute with every build.
   (the version CI pins).
 - **`images/launcher.png` is a build input**, not just art: it is embedded, so changing it changes the
   exe and therefore its SHA-256 and the manifest.
-- **A Release build rewrites tracked binaries** in `Latest-Release-Files`; commit them deliberately,
-  because `package.ps1` packages that tree.
+- **premake `vs2026` writes v145 projects.** Build Tools 2022 (v143) then fails with
+  `MSB8020: The build tools for v145 ... cannot be found`. `tools/build-launcher.ps1` asks the
+  installed MSVC first and uses `vs2022` below 14.50, `vs2026` (which also writes the `.slnx` CI
+  builds) above it.
+- **The launcher's `--version` token now carries the tag's `v`** (`codhq v1.1.4-codhq.1`);
+  `install.ps1`'s `Split-ClientVersion` reads the digits, so the comparison is unchanged.
+- **A Release build rewrites tracked binaries** in `Latest-Release-Files`. That is intended: the
+  fork's release tree under `project-bo4/Latest-Release-Files/` carries the built exes and
+  `package.ps1` packages it, so commit those copies with the build. `tools/smoke-launcher.ps1`
+  fails if a tracked copy differs from `build/bin/x64/Release/`, so a stale one is caught.
 
 ## What was *not* verified (be honest about it)
 
@@ -91,6 +105,9 @@ so they now execute with every build.
   the native side by CLI. The window itself cannot be driven headlessly on this machine.
 - A real Play session (no BO4 / Battle.net installed here).
 - Live content sync (needs the real manifest and a game install).
+- `sync-upstream.yml` on GitHub itself (no push): its merge/build/smoke path was executed locally
+  against the real remote, but the PR and auto-merge steps need a pushed branch and repository
+  auto-merge turned on.
 - The release workflow's final `gh release create` step: it cannot run without publishing, which is
   the user's decision. Its flags were verified against gh 2.105 locally, and the tag gate and manifest
   generation were exercised for real.

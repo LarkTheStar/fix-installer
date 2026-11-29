@@ -29,6 +29,10 @@ counter:
 - `1.1.5` **>** `1.1.4-codhq.1` → an upstream base we have not built is never replaced by ours, so
   nothing is downgraded.
 - `1.1.4-codhq.1` vs `1.1.4-codhq.1` → equal, so a current install is left alone and cannot flap.
+- **No version at all** — CB's launcher has no CLI to answer `--version` and no usable version
+  resource. The exe's presence decides whether a launcher is installed, so this reads as an older
+  build: `Available` is true and ours is offered, while `Required` stays false because nothing can be
+  proved about it. Only a missing `Shield_Launcher.exe` is "not installed".
 
 **Convention for the next tags:** continue the CodHQ counter above CB's counter on the same
 upstream — the next build on 1.1.4 is `v1.1.4-codhq.27`, not `v1.1.4-codhq.2`. That keeps the tag

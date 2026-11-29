@@ -224,3 +224,85 @@ next 1.1.4 build is `v1.1.4-codhq.27`, so an older utility that compares numbers
 `v1.1.4-codhq.1` was not moved and no release was cut.
 
 Suite: **281/281** under Windows PowerShell 5.1 and PowerShell 7, exit 0 in both.
+
+## A launcher that reports no version (a real CB install) is offered ours
+
+`Get-ShieldLauncherUpdateState` read an empty version as "Shield_Launcher.exe is not installed.",
+so a CB install — whose exe has no `--version` and no usable version resource — was offered nothing.
+The exe's presence now decides whether a launcher is installed; with no version it is an older
+build to replace: `Available` true, `Required` false (nothing can be proved), and a `Known` field
+records which case it is. Install's failure message no longer prints an empty version either.
+`Get-GameClientUpdateCount` is covered directly, since that is what the badge and Auto-update act
+on: `''`, `1.1.4-cb.26`, `1.1.4.26`, `1.1.4` and `1.1.4-codhq.0` each count 1; `1.1.4-codhq.1`,
+`1.1.4-codhq.27` and `1.1.5` count 0.
+
+Suite: **283/283** under Windows PowerShell 5.1 and PowerShell 7, exit 0 in both.
+
+## BO4 panel verified in the real GUI
+
+`dist/Check-Bo4Panel.ps1` drives the panel with UI Automation and PrintWindow only (no synthetic
+input), backs `settings.json` up byte for byte (also to `dist/settings-backup.json`, so a killed run
+can be undone) and restores it at the end. 59 checks pass against
+what the window shows: six rows whose badges match the product's own `Get-Bo4SetupSteps`, step 1's
+"the utility is the tool" wording and its no-download/no-`.bat` promise, Battle.net detection and
+the `Install Battle.net` affordance, step 4's folder line plus the 12-locale picker with
+`English (US) (enUS)` selected, step 5's install row, step 6's client row, the
+`Battle.net not working?` reset, and a footer that sits inside the window. Picking German wrote
+`Locales.bo4 = deDE` and re-rendered the row as `Language: deDE (German)`; the required captures are
+`dist/bo4-panel-default.png` and `dist/bo4-panel-after.png`.
+
+One wording gap was found and fixed: with Battle.net running but not signed in, step 3 did not
+repeat the guide's "keeping Battle.net open until it is done is the only requirement" (the other
+two session states did). All three now say it. A third capture, `dist/bo4-card-game.png`, shows the
+card's `Check game exe` and `Install Project BO4 (Shield)` for a game folder holding
+`BlackOps4.exe`.
+
+Battle.net is not installed on this machine, so the panel's signed-in rows cannot be photographed
+here; the same function the panel renders was called with the session state injected to assert
+those strings and buttons.
+
+## Part B — launcher build, version and upstream sync
+
+The base is `CBServers/shield-launcher` at `v1.1.4-cb.26` (all 27 CB commits) plus our five commits;
+`NotNierPea/shield-launcher` main (`a98f7f9`, a `tools/master_server_ip` change) merges on top through
+the new sync script. `source/launcher/version.hpp` carries `CODHQ_VERSION "1.1.4-codhq.1"`, tags are
+`v1.1.4-codhq.1`, and the exe reports `codhq v1.1.4-codhq.1` from `--version` (and as the first line of
+`content-sync.log` from `--check`), under the product name `CodHQ Shield Launcher`, still named
+`Shield_Launcher.exe`.
+
+A real Release x64 build was produced with MSVC 14.44 through `tools/build-launcher.ps1` — which now
+picks the premake action from the installed toolset, because `vs2026` writes v145 projects that Build
+Tools 2022 cannot build — and run: `tools/smoke-launcher.ps1` prints `product: CodHQ Shield Launcher`,
+`version: codhq v1.1.4-codhq.1` and passes.
+
+`tools/sync-upstream.ps1` and `.github/workflows/sync-upstream.yml` merge NotNierPea weekly or on
+demand, keep this fork's page on any upstream page change (conflicted or cleanly merged), refuse a
+native conflict without leaving a branch or merge behind, then build Release x64 and smoke test before
+the workflow opens an auto-merging `upstream-sync` PR. Executed for real in a throwaway clone: real
+upstream `a98f7f9` merged, page kept, build green, smoke green; a second run reports nothing to sync;
+an upstream page edit was reverted to ours; an upstream `launcher_main.cpp` edit was refused with the
+file named.
+
+The version is now observed, not inferred. From a throwaway game folder (`project-bo4/launcher/` with
+the built exe, a stand-in `BlackOps4.exe`, a local content manifest and `LOCALAPPDATA` inside the same
+folder), the real Release x64 exe writes `content-sync.log` starting `launcher v1.1.4-codhq.1`, then
+`phase checking`, the manifest it used, and `ok 1 ready 0 download 2358705162 launcher_update 0` — no
+network, no game install, nothing outside the folder (6/6, `dist/Check-LauncherSyncLog.ps1`).
+
+`dist/Check-LauncherVersionGate.ps1` fed that output through the installer's own code:
+`Get-ShieldLauncherVersion` (which runs the exe's `--version`) returns `v1.1.4-codhq.1`, and
+`Get-ShieldLauncherUpdateState` against a served manifest reports `Required` false for minimum
+`1.1.4-codhq.1`, true for `1.1.4-codhq.2`, false for `1.1.4`; `Compare-ClientVersion` places the
+observed string equal to `1.1.4-codhq.1`, below `1.1.4-codhq.2`, and above both `1.1.4` and
+`1.1.4-cb.26` (10/10).
+
+The same gate now runs in the repo's own suite with every build, offline: the parse was lifted out of
+`Get-ShieldLauncherVersion` into `ConvertFrom-ShieldLauncherVersionLine` (behaviour unchanged), and
+`Describe 'Shield launcher update'` gained `parses the version token out of the line the released exe
+prints` and `gates the version the exe reports against the manifest minimum` — both pass by name
+(`285/285` under PowerShell 5.1 and 7).
+
+The tracked release tree is the fork's intended build output: a Release build copies both exes into
+`project-bo4/Latest-Release-Files/`, the committed `Shield_Launcher.exe` there is byte-identical to
+`build/bin/x64/Release/Shield_Launcher.exe`, and `tools/smoke-launcher.ps1` now fails when that copy
+drifts from the fresh build.
