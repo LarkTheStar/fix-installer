@@ -83,8 +83,8 @@ Two places, deliberately:
 ```bash
 tools/premake5 vs2022
 msbuild build/Shield_launcher.sln /p:Configuration=Release /p:Platform=x64
-tools/make-launcher-manifest.ps1 -Tag v1.1.4-codhq.1 -Repository LarkTheStar/codhq-shield-launcher
-./Shield_Launcher.exe --version          # codhq 1.1.4-codhq.1
+tools/make-launcher-manifest.ps1 -Tag v1.1.4-codhq.2 -Repository LarkTheStar/codhq-shield-launcher
+./Shield_Launcher.exe --version          # codhq v1.1.4-codhq.2
 ./Shield_Launcher.exe --check            # writes project-bo4/launcher/content-sync.log
 ```
 

@@ -78,7 +78,8 @@ could be pushed whole). Then:
 
 - Release run `46292305676` — **all 10 steps green**, including *Check the tag matches the launcher's
   version* and *Attach the launcher and its manifest*.
-- Release `v1.1.4-codhq.1`, latest, target `main`, not draft/prerelease:
+- Release `v1.1.4-codhq.1`, latest **at the time** (`v1.1.4-codhq.2` superseded it later the same
+  day), target `main`, not draft/prerelease:
   - `Shield_Launcher.exe` — 747,520 bytes, `sha256:7c84c445ff3c4f592e50e6afe6379384dd227a95247c1a739ef69e859b28be36`
   - `launcher-manifest.json` — 259 bytes, `sha256:c8936fb3f097df922f24861eb3aded5e32f14bf9a6b91a7e9f6c6940435f4e79`
 - `https://github.com/LarkTheStar/codhq-shield-launcher/releases/latest/download/launcher-manifest.json`
@@ -145,39 +146,73 @@ Created `CODHQ-SHIELD-BO4-PROJECT/` beside the repository with the base, archite
 build/verify guide, installer integration, mods detail, release pipeline, playbooks, triage, decisions,
 gaps and this log.
 
+## Launcher v1.1.4-codhq.2 published; installer `main` fast-forwarded
+
+The released exe now matches the build that reports its tag. Commit `f5bf49e` bumped
+`CODHQ_VERSION` to `1.1.4-codhq.2` (the Release build's tracked copies went with it), and tag
+`v1.1.4-codhq.2` was pushed: release run `46309476446` — all ten steps green, including *Check the
+tag matches the launcher's version* (`Tag v1.1.4-codhq.2 matches CODHQ_VERSION 1.1.4-codhq.2.`) —
+published the release marked latest (not draft/prerelease, target `main`, 2026-11-29 20:59:48Z):
+
+- `Shield_Launcher.exe` — 747,520 bytes,
+  `sha256:2f229684f1ffdbafb419cccd7c4b2efcb65c20618f2b08e8321446d6666592c2`
+- `launcher-manifest.json` — 259 bytes
+
+`https://github.com/LarkTheStar/codhq-shield-launcher/releases/latest/download/launcher-manifest.json`
+returns `version 1.1.4-codhq.2`, the tag's asset URL, that same `sha256`, and `minimum 1.1.4`; the
+downloaded asset's hash equals the manifest's and the exe prints `codhq v1.1.4-codhq.2`.
+`dist/Check-LiveRelease.ps1` — **14/14** through the real installer functions: a real
+`v1.1.4-codhq.1` exe is offered the update, `Install-ShieldLauncherBinary` downloads it, keeps
+`.previous`, installs the published bytes, reads back `v1.1.4-codhq.2`, and nothing is offered
+afterwards.
+
+The same day the installer commit `038e28d` was pushed and `main` fast-forwarded `73cfd6d →
+038e28d` (clean fast-forward, no merge commit). CI run `46309486472` on `main`: **285/285** under
+Windows PowerShell 5.1 and PowerShell 7, with both launcher-gate tests in the log. The launcher
+harnesses pass against the new build too: `dist/Check-LauncherSyncLog.ps1` **6/6**
+(`launcher v1.1.4-codhq.2`) and `dist/Check-LauncherVersionGate.ps1` **10/10** (accepts
+`v1.1.4-codhq.2` at minimum `1.1.4-codhq.2`, refuses `1.1.4-codhq.3`).
+
 ## Current pointers
 
 | Thing | Value |
 |---|---|
 | Repository | `https://github.com/LarkTheStar/codhq-shield-launcher` |
-| `main` | `357c6ae` |
+| Fork `main` | `f5bf49e` |
 | Base | `5387cae` (`v1.1.4-cb.26`) |
-| `CODHQ_VERSION` | `1.1.4-codhq.1` |
-| Last green CI | release run `46292305676` (tag `v1.1.4-codhq.1`) |
-| Releases | `v1.1.4-codhq.1`, marked latest |
-| Tags | `v1.1.4-codhq.1` pushed and published |
+| `CODHQ_VERSION` | `1.1.4-codhq.2` |
+| Latest release | `v1.1.4-codhq.2`, marked latest, exe `sha256:2f229684…` |
+| Earlier release | `v1.1.4-codhq.1`, still published at its own tag (`sha256:7c84c445…`) |
+| Tags | `v1.1.4-codhq.1`, `v1.1.4-codhq.2` |
+| Installer `main` | `038e28d` (fast-forwarded from `73cfd6d`) |
+| Last green CI | release run `46309476446` (tag `v1.1.4-codhq.2`); installer Tests run `46309486472` on `main`, 285/285 both shells |
 
 ## Verification numbers, all from this work
 
 | Check | Result |
 |---|---|
-| Installer suite | 277/277, Windows PowerShell 5.1 and 7 (258 + 13 launcher-update + 6 game-exe tests) |
-| BO4 panel harness | 12/12 |
-| Installer launcher-update harness | 17/17 |
+| Installer suite | 285/285, Windows PowerShell 5.1 and 7 (CI run `46309486472` on `main`) |
+| BO4 panel harness (real GUI) | 59/59 |
+| Launcher `--check` version line | 6/6 (`launcher v1.1.4-codhq.2`) |
+| Installer version gate | 10/10 (`v1.1.4-codhq.2`) |
+| Live release through the real installer | 14/14 (`dist/Check-LiveRelease.ps1`) |
 | Mods / ZIP matrix | 18/18 |
 | Release workflow harness | 21/21 |
 | Manifest consumed by real installer code | 6/6 |
-| Local Release x64 build | clean |
-| GitHub Build on the fork | success |
+| Local Release x64 build + smoke | clean, `codhq v1.1.4-codhq.2` |
+| GitHub Build on the fork | success (`b2474c5`, `f5bf49e`) |
 
 ## Next actions, in order
 
 1. ~~Push `v1.1.4-codhq.1`.~~ Done, run `46292305676`.
 2. ~~Confirm the two assets, the manifest fields and the exe's `--version`.~~ Done, 14/14 live.
-3. Test one real install on a machine with the setup utility: Auto-update off, then on.
-   (A PC on CB's launcher is now offered ours: `1.1.4-codhq.1` outranks `1.1.4-cb.26` since the
-   ordering fix. The next tag on 1.1.4 should still be `v1.1.4-codhq.27` — see 07.)
-4. Optional, later: log viewer, single-instance guard, `--play <mode>` handoff with a catalogue change,
+3. ~~Publish `v1.1.4-codhq.2` so the released exe matches the build that reports its tag.~~ Done, run
+   `46309476446`; `releases/latest` now serves `1.1.4-codhq.2`.
+4. Test one real install on a machine with the setup utility: Auto-update off, then on.
+   (A PC on CB's launcher is now offered ours: our build outranks `1.1.4-cb.26` since the ordering
+   fix, and a CB exe that reports no version is offered it too. The next tag continues our counter:
+   `v1.1.4-codhq.3` — see 07.)
+5. Optional, later: log viewer, single-instance guard, `--play <mode>` handoff with a catalogue change,
    Linux once upstream lands it.
 
 ## Guide step 5 (replace BlackOps4.exe) — closed
@@ -219,9 +254,9 @@ build's counter. New tests drive the real `Get-ShieldLauncherUpdateState` and
 `Install-ShieldLauncherBinary`: `1.1.4-cb.26`, `1.1.4` and `1.1.4.26` are each offered
 `1.1.4-codhq.1` and the exe is replaced, `1.1.4-codhq.1`, `1.1.4-codhq.27` and `1.1.5` are left
 alone, and a manifest whose `minimum` is `1.1.4-codhq.1` marks CB's build `Required`. The scheme is
-unchanged (`v<upstream>-codhq.<n>`); only the counter convention for future tags is recorded — the
-next 1.1.4 build is `v1.1.4-codhq.27`, so an older utility that compares numbers alone agrees too.
-`v1.1.4-codhq.1` was not moved and no release was cut.
+unchanged (`v<upstream>-codhq.<n>`). (This entry first recorded the next 1.1.4 tag as
+`v1.1.4-codhq.27`; that was superseded the same day when `v1.1.4-codhq.2` was published, and 07 now
+records the counter as ours.) `v1.1.4-codhq.1` was not moved and no release was cut at that point.
 
 Suite: **281/281** under Windows PowerShell 5.1 and PowerShell 7, exit 0 in both.
 
@@ -306,3 +341,13 @@ The tracked release tree is the fork's intended build output: a Release build co
 `project-bo4/Latest-Release-Files/`, the committed `Shield_Launcher.exe` there is byte-identical to
 `build/bin/x64/Release/Shield_Launcher.exe`, and `tools/smoke-launcher.ps1` now fails when that copy
 drifts from the fresh build.
+
+## Current status — the last word
+
+Everything above is a chronological entry; where an earlier entry says the exe reports
+`1.1.4-codhq.1`, it describes the build at that moment. **The current state is `v1.1.4-codhq.2`**:
+`CODHQ_VERSION 1.1.4-codhq.2` at `f5bf49e`, the release marked latest with
+`sha256:2f229684f1ffdbafb419cccd7c4b2efcb65c20618f2b08e8321446d6666592c2`, the exe printing
+`codhq v1.1.4-codhq.2`, the installer `main` at `038e28d` with 285/285 green in both shells. See
+[Current pointers](#current-pointers) for the table; `v1.1.4-codhq.1` remains published at its own
+tag and is no longer what `releases/latest` serves.

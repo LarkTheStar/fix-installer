@@ -25,9 +25,9 @@ hazards with the trigger.
    ("Shield Launcher is running. Close it, then update again."). Do not "fix" this by killing the
    process: a half-written exe is worse than a deferred update.
 4. ~~**Numbering vs CB.**~~ Closed: `Compare-ClientVersion` now ranks a CodHQ build above every
-   other build of the same base, so `1.1.4-cb.26` and `1.1.4.26` are offered `1.1.4-codhq.1`. The
-   counter convention for future tags — continue above CB's, the next 1.1.4 build is
-   `v1.1.4-codhq.27` — is in [07](07-release-pipeline.md).
+   other build of the same base, so `1.1.4-cb.26` and `1.1.4.26` are offered our build. The counter
+   convention for future tags — our own counter continues (`v1.1.4-codhq.3` after
+   `v1.1.4-codhq.2`) — is in [07](07-release-pipeline.md).
 5. **Upstream page merges.** `-X ours` on the page means upstream's new UI text and new message types
    never arrive automatically. A native `type` the page does not handle is a silent no-op. After each
    sync, diff the native `postWebMessageAsJson` calls against `app.js`.
@@ -56,7 +56,7 @@ hazards with the trigger.
 
 ## Definition of "done" for future work
 
-A change is done when: it builds Release x64; the installer suite is 258/258; the harness for the
+A change is done when: it builds Release x64; the installer suite is 285/285; the harness for the
 touched contract passes; the four surfaces (native, page, CLI, log) agree; `docs/shield-fork/` and
 this record are updated; and anything not actually exercised is listed above rather than implied to
 work.

@@ -34,10 +34,11 @@ counter:
   build: `Available` is true and ours is offered, while `Required` stays false because nothing can be
   proved about it. Only a missing `Shield_Launcher.exe` is "not installed".
 
-**Convention for the next tags:** continue the CodHQ counter above CB's counter on the same
-upstream — the next build on 1.1.4 is `v1.1.4-codhq.27`, not `v1.1.4-codhq.2`. That keeps the tag
-mirroring `v<upstream>-codhq.<n>` and makes even an older setup utility, which compares numbers
-only, see ours as newer. `v1.1.4-codhq.1` and both of its assets stay exactly as published.
+**Convention for the next tags:** continue our own counter on the same upstream — `v1.1.4-codhq.3`
+after `v1.1.4-codhq.2`, and `v1.1.5-codhq.1` when the base moves. (This section first said to jump
+above CB's counter to `codhq.27`; publishing `codhq.1` and then `codhq.2` settled it as our own
+counter, and the tag does not mirror CB's.) A published tag is never moved: `v1.1.4-codhq.1`,
+`v1.1.4-codhq.2` and their assets stay exactly as published.
 
 ## What `release.yml` does
 
@@ -68,7 +69,7 @@ The gate duplicates the version check so a mismatch costs seconds, not a build. 
 logic is in `tools/make-launcher-manifest.ps1`:
 
 ```
--Tag v1.1.4-codhq.1 -Repository LarkTheStar/codhq-shield-launcher [-Minimum 1.1.4]
+-Tag v1.1.4-codhq.2 -Repository LarkTheStar/codhq-shield-launcher [-Minimum 1.1.4]
   -> reads CODHQ_VERSION from source/launcher/version.hpp
   -> rejects a version without a -codhq.<n> suffix
   -> rejects a tag that is not "v<version>"
@@ -84,11 +85,14 @@ drop, producing "Missing an argument for parameter 'Minimum'").
 
 ## The manifest
 
+The live document, exactly as `releases/latest/download` serves it for `v1.1.4-codhq.2`
+(2026-11-29):
+
 ```json
 {
-  "version": "1.1.4-codhq.1",
-  "url": "https://github.com/LarkTheStar/codhq-shield-launcher/releases/download/v1.1.4-codhq.1/Shield_Launcher.exe",
-  "sha256": "<64 lowercase hex>",
+  "version": "1.1.4-codhq.2",
+  "url": "https://github.com/LarkTheStar/codhq-shield-launcher/releases/download/v1.1.4-codhq.2/Shield_Launcher.exe",
+  "sha256": "2f229684f1ffdbafb419cccd7c4b2efcb65c20618f2b08e8321446d6666592c2",
   "minimum": "1.1.4"
 }
 ```
@@ -116,16 +120,18 @@ Both fixes were re-verified: manifest `Minimum` paths (param beats variable, var
 empty variable → `1.1.4`), wrong tag → exit 1 with the expected message, harnesses 21/21 and 6/6,
 YAML parses with 10 named steps and no tabs.
 
-## Publishing the first release — the exact steps
+## Publishing a release — the exact steps
 
-**Done on 2026-11-29:** release run `46292305676` published `v1.1.4-codhq.1` with all ten steps green,
-and the checks below passed (14/14 through the real installer code). The commands stay here for the
-next version.
+**Done on 2026-11-29:** release run `46292305676` published `v1.1.4-codhq.1`, and release run
+`46309476446` (commit `f5bf49e`) published `v1.1.4-codhq.2`; both had all ten steps green. The
+current release's checks are in the results table below. The commands stay here for the next
+version.
 
 ```bash
 cd shield-fork/codhq-shield-launcher
-git tag v1.1.4-codhq.1          # must equal CODHQ_VERSION in source/launcher/version.hpp
-git push origin v1.1.4-codhq.1  # this is the publish action
+# bump CODHQ_VERSION in source/launcher/version.hpp, rebuild and commit first
+git tag v1.1.4-codhq.3          # must equal CODHQ_VERSION in source/launcher/version.hpp
+git push origin v1.1.4-codhq.3  # this is the publish action
 ```
 
 Then watch **Actions → Release launcher**. A green run creates the release with both assets, marks it
@@ -136,23 +142,30 @@ Checks worth doing after the first release:
 1. `curl -s https://github.com/LarkTheStar/codhq-shield-launcher/releases/latest/download/launcher-manifest.json`
    returns the four fields and the version you tagged.
 2. The manifest's `sha256` equals the published asset's SHA-256.
-3. `Shield_Launcher.exe --version` (downloaded asset) prints `codhq 1.1.4-codhq.1`.
+3. `Shield_Launcher.exe --version` (downloaded asset) prints `codhq v1.1.4-codhq.2`.
 4. A test install with Auto-update off shows the update but does not install it; with it on, the
    installer replaces the exe and keeps `Shield_Launcher.exe.previous`.
 
-### First release — results
+### Published releases — results
+
+Current release, `v1.1.4-codhq.2` (published 2026-11-29 20:59:48Z, target `main`, not
+draft/prerelease):
 
 | Check | Result |
 |---|---|
-| Release state | `v1.1.4-codhq.1`, latest, target `main`, not draft/prerelease |
-| Assets | `Shield_Launcher.exe` 747,520 B `sha256:7c84c445…`, `launcher-manifest.json` 259 B |
-| `releases/latest/download/launcher-manifest.json` | HTTP 200 unauthenticated, four fields, version `1.1.4-codhq.1`, minimum `1.1.4` |
+| Release state | `v1.1.4-codhq.2`, marked latest, target `main`, not draft/prerelease |
+| Assets | `Shield_Launcher.exe` 747,520 B `sha256:2f229684f1ffdbafb419cccd7c4b2efcb65c20618f2b08e8321446d6666592c2`, `launcher-manifest.json` 259 B |
+| `releases/latest/download/launcher-manifest.json` | HTTP 200 unauthenticated, four fields, version `1.1.4-codhq.2`, minimum `1.1.4` |
 | `releases/latest` | redirects to the tag's release page |
-| Downloaded exe vs manifest | hashes equal |
-| `--version` of the published exe | `1.1.4-codhq.1` |
+| Downloaded exe vs manifest | hashes equal (`2f229684…`) |
+| `--version` of the published exe | `codhq v1.1.4-codhq.2` |
 | Live update state on that exe | `available=False required=False`, no error (correctly offers nothing) |
-| `Install-ShieldLauncherBinary` against the live release | backs up `.previous`, installs, hash and version verified |
-| Older build (`1.1.4-codhq.0`) through the auto-update gate | 12/12 — offered; Auto-update off leaves it byte-identical, on installs `1.1.4-codhq.1` and keeps `.previous` |
+| `Install-ShieldLauncherBinary` against the live release | a real `v1.1.4-codhq.1` exe is offered `1.1.4-codhq.2`, backed up as `.previous`, replaced by the published asset (hash equal) and read back as `v1.1.4-codhq.2`; nothing is offered afterwards — `dist/Check-LiveRelease.ps1`, 14/14 |
+
+The first release, `v1.1.4-codhq.1` (run `46292305676`), had the same shape with
+`sha256:7c84c445…` and an exe that answered `1.1.4-codhq.1` — it predates the `--version` line
+carrying the tag's `v`. It stays published at its own tag; `codhq.2` is newer and is what
+`releases/latest` resolves to.
 
 The CI exe is 747,520 bytes while the local VS2022 build is 739,328 — different compilers produce
 different bytes, which is exactly why the manifest is generated inside the workflow.

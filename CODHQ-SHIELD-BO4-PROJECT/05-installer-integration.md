@@ -10,7 +10,7 @@ self-updater is deliberately disabled, so there is exactly one code path that ca
 |---|---|
 | Manifest URL | `https://github.com/LarkTheStar/codhq-shield-launcher/releases/latest/download/launcher-manifest.json` |
 | Catalog entry | `New-CatalogClient -Id 'shield' … -LauncherManifest '<url>' -LauncherMinimum '1.1.4'` |
-| Installed version | `Shield_Launcher.exe --version` → `codhq 1.1.4-codhq.1` |
+| Installed version | `Shield_Launcher.exe --version` → `codhq v1.1.4-codhq.2` |
 | Install location | `<game>/project-bo4/launcher/Shield_Launcher.exe` (`Get-ShieldLauncherPath`) |
 | Backup | `<same>.previous` |
 | Override for testing | `$env:CODHQ_SHIELD_LAUNCHER_MANIFEST` (an address, or `none` to switch the check off) |
@@ -24,9 +24,9 @@ tolerated but unused.
 | Function | Behaviour |
 |---|---|
 | `Get-ShieldLauncherRelease` | Resolves the URL (`CODHQ_SHIELD_LAUNCHER_MANIFEST` → `Client.LauncherManifest` → the built-in default), rejects a non-http(s) address, fetches with a 30 s timeout and UA `CallOfDutyHQ-SetupUtility/1.1`, and validates: `version` present, `url` http(s), `sha256` 64 hex when `url` is set. Returns `Version/Url/Sha256/Minimum/Notes`, or `$null` for `none` |
-| `Compare-ClientVersion` | Upstream base first, then whose build it is (a CodHQ build outranks CB's and an unlabelled one of the same base), then the counter: `1.1.4-codhq.1` > `1.1.4-cb.26` > `1.1.4`. Returns −1/0/1 |
+| `Compare-ClientVersion` | Upstream base first, then whose build it is (a CodHQ build outranks CB's and an unlabelled one of the same base), then the counter: `1.1.4-codhq.2` > `1.1.4-cb.26` > `1.1.4`. Returns −1/0/1 |
 | `Get-ShieldLauncherVersion` | Runs `<exe> --version` hidden with a 10 s timeout and reads one line (`^\s*codhq\s+(\S+)`); falls back to the exe's `VersionInfo.ProductVersion`. In sandbox mode it goes straight to the fallback |
-| `Get-ShieldLauncherUpdateState` | Builds `Installed`, `Latest`, `Minimum`, `Available`, `Required`, `Url`, `Sha256`, `Error`. `Available` = a url exists and `release.Version > installed`; `Required` = `installed < minimum` |
+| `Get-ShieldLauncherUpdateState` | Builds `Installed`, `Latest`, `Minimum`, `Known`, `Available`, `Required`, `Url`, `Sha256`, `Error`. The exe's presence decides whether a launcher is installed; `Known` says its version could be read. `Available` = a url exists and the installed version is unknown or `release.Version > installed`; `Required` = `Known` and `installed < minimum` |
 | `Install-ShieldLauncherBinary` | Refuses while a `Shield_Launcher` process runs; downloads with progress to a temp file; verifies SHA-256; copies the current exe to `.previous`; replaces it; re-reads the version and rolls back if the new one reports lower; deletes the temp file in `finally` |
 
 ## Where they are used

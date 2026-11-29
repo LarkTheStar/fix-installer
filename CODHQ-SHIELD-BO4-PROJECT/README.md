@@ -13,16 +13,19 @@ this folder is the notebook.
 | Thing | Value |
 |---|---|
 | Repository | `https://github.com/LarkTheStar/codhq-shield-launcher` (public) |
-| Default branch | `main` @ `9ef92e9` (docs), feature work in `c47eb87` |
+| Fork `main` | `f5bf49e`; base `5387cae` (`v1.1.4-cb.26`) |
+| Installer `main` | `038e28d` (fast-forwarded from `73cfd6d`), CI green: Tests run `46309486472`, 285/285 both shells |
 | Product name | CodHQ Shield Launcher |
 | Binary | `Shield_Launcher.exe` (name kept on purpose, see [10-decisions.md](10-decisions.md)) |
-| Version macros | `LAUNCHER_VERSION "1.1.4"`, `CODHQ_VERSION "1.1.4-codhq.1"` |
-| `--version` output | `codhq 1.1.4-codhq.1` |
-| CI on the fork | green: run `46291275671` (`c47eb87`), run `46291484148` (`9ef92e9`) |
-| Release published | **yes** — `v1.1.4-codhq.1`, latest; exe 747,520 bytes `sha256:7c84c445…`, manifest 259 bytes |
-| Release run | `46292305676` — all 10 steps green |
-| Manifest | `releases/latest/download/launcher-manifest.json` resolves unauthenticated (HTTP 200) |
-| Live verification | 14/14 through the real `install.ps1` reader; 12/12 upgrade test from a planted `1.1.4-codhq.0` (off: untouched, on: installed) |
+| Version macros | `LAUNCHER_VERSION "1.1.4"`, `CODHQ_VERSION "1.1.4-codhq.2"` |
+| `--version` output | `codhq v1.1.4-codhq.2` |
+| CI on the fork | green: Build `46309471441` (`f5bf49e`); the release run below |
+| Release published | **yes** — `v1.1.4-codhq.2`, latest (published 2026-11-29 20:59:48Z); exe 747,520 bytes `sha256:2f229684f1ffdbafb419cccd7c4b2efcb65c20618f2b08e8321446d6666592c2`, manifest 259 bytes |
+| Earlier release | `v1.1.4-codhq.1`, still published at its own tag; exe 747,520 bytes `sha256:7c84c445…` |
+| Release run | `46309476446` — all 10 steps green, including the tag check |
+| Manifest | `releases/latest/download/launcher-manifest.json` resolves unauthenticated: `version 1.1.4-codhq.2`, `minimum 1.1.4`, the sha256 above |
+| Asset URL | `https://github.com/LarkTheStar/codhq-shield-launcher/releases/download/v1.1.4-codhq.2/Shield_Launcher.exe` |
+| Live verification | 14/14 through the real `install.ps1` functions: a real `v1.1.4-codhq.1` exe is offered `1.1.4-codhq.2`, replaced (`.previous` kept) and read back as `v1.1.4-codhq.2`; the downloaded asset's hash equals the manifest's |
 | Next step | one run on a real BO4 install through the GUI — update prompt, then content sync |
 
 ## Read these in this order
@@ -65,9 +68,9 @@ tools/premake5 vs2022
 msbuild build/Shield_launcher.sln /p:Configuration=Release /p:Platform=x64   # -> build/bin/x64/Release/Shield_Launcher.exe
 
 # installer suite and the BO4 panel harness
-powershell -NoProfile -ExecutionPolicy Bypass -File tests/Invoke-Tests.ps1 -Output Normal   # 258 tests
-powershell -NoProfile -STA -ExecutionPolicy Bypass -File dist/Check-Bo4Panel.ps1            # 12 checks (repo root of the installer project)
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/Invoke-Tests.ps1 -Output Normal   # 285 tests
+powershell -NoProfile -STA -ExecutionPolicy Bypass -File dist/Check-Bo4Panel.ps1            # 59 checks (repo root of the installer project)
 
-# publish the launcher (the only publishing action)
-git tag v1.1.4-codhq.1; git push origin v1.1.4-codhq.1
+# publish the launcher (the only publishing action; the next tag continues the counter)
+git tag v1.1.4-codhq.3; git push origin v1.1.4-codhq.3
 ```
