@@ -178,14 +178,15 @@ harnesses pass against the new build too: `dist/Check-LauncherSyncLog.ps1` **6/6
 | Thing | Value |
 |---|---|
 | Repository | `https://github.com/LarkTheStar/codhq-shield-launcher` |
-| Fork `main` | `6ddd2b7` |
+| Fork `main` | `0937a36` |
 | Base | `5387cae` (`v1.1.4-cb.26`) |
-| `CODHQ_VERSION` | `1.1.4-codhq.3` |
-| Latest release | `v1.1.4-codhq.3`, marked latest, exe `sha256:7bc5c028…` |
-| Earlier releases | `v1.1.4-codhq.2` (`sha256:2f229684…`) and `v1.1.4-codhq.1` (`sha256:7c84c445…`), still published at their own tags |
-| Tags | `v1.1.4-codhq.1`, `v1.1.4-codhq.2`, `v1.1.4-codhq.3` |
+| `CODHQ_VERSION` | `1.1.4-codhq.4` |
+| Latest release | `v1.1.4-codhq.4`, marked latest, exe `sha256:9138f799…` |
+| Earlier releases | `.3` (`sha256:7bc5c028…`), `.2` (`sha256:2f229684…`) and `.1` (`sha256:7c84c445…`), still published at their own tags |
+| Tags | `v1.1.4-codhq.1` … `v1.1.4-codhq.4` |
 | Installer `main` | code `038e28d` (fast-forwarded from `73cfd6d`), then this record's docs commits |
-| Last green CI | release run `46493647583` (tag `v1.1.4-codhq.3`); installer Tests run `46490344053` on `dev`, 359/359 both shells |
+| Installer `dev` | `a62f322` (Arya in the bot list, the launcher prompt recorded) |
+| Last green CI | release run `46500368467` (tag `v1.1.4-codhq.4`); installer Tests run `46500328631` on `dev`, both shells |
 
 ## Verification numbers, all from this work
 
@@ -422,18 +423,21 @@ list gained `Arya` (`bots.txt` now Lark_Star, Muhi, Rafie, Sharko, Slomo, xib, m
 Not verified: the dialog on screen inside the real window (the window was not launched on the
 desktop); the prompt's text and buttons are the dialog that already shipped in `.3`.
 
-Not published: to reach this PC it needs `v1.1.4-codhq.4` tagged and published, then the setup
-utility's normal update installs it once; after that every later launcher release prompts in-app.
+Published 2026-11-30 as `v1.1.4-codhq.4` (release run `46500368467`, green): asset
+`Shield_Launcher.exe` 1,477,632 bytes `sha256:9138f7999646cd381781a082f772754c11fcfafcd384e08336c6e270e0f01384`,
+manifest 259 bytes, and the downloaded asset's hash equals the manifest's and prints
+`codhq v1.1.4-codhq.4`. `releases/latest` resolves to `v1.1.4-codhq.4`, so a PC on `.3` is offered
+it by the setup utility once, and every release after this prompts in-app.
 
 ## Current status — the last word
 
 Everything above is a chronological entry; where an earlier entry says the exe reports
 `1.1.4-codhq.1`, it describes the build at that moment. **The published launcher is
-`v1.1.4-codhq.3`**: `CODHQ_VERSION 1.1.4-codhq.3` at `6ddd2b7`, tagged and released on 2026-11-30
-by run `46493647583` with
-`sha256:7bc5c02835c2ad650daf704e3dc3450dc3eab72cec4e724d13ed3f8bfb3fd6e4` (1,457,152 bytes), the exe
-printing `codhq v1.1.4-codhq.3`. `releases/latest` resolves to `v1.1.4-codhq.3` and its manifest
-serves version `1.1.4-codhq.3`, minimum `1.1.4`. `v1.1.4-codhq.2`
-(`sha256:2f229684…`) stays published at its own tag and is no longer what `releases/latest`
-serves. The installer's `dev` carries the BO4 pass described in the section above. See
-[Current pointers](#current-pointers) for the table.
+`v1.1.4-codhq.4`**: `CODHQ_VERSION 1.1.4-codhq.4` at `0937a36`, tagged and released on 2026-11-30
+by run `46500368467` with
+`sha256:9138f7999646cd381781a082f772754c11fcfafcd384e08336c6e270e0f01384` (1,477,632 bytes), the exe
+printing `codhq v1.1.4-codhq.4`. `releases/latest` resolves to `v1.1.4-codhq.4` and its manifest
+serves version `1.1.4-codhq.4`, minimum `1.1.4`. `v1.1.4-codhq.3`
+(`sha256:7bc5c028…`) stays published at its own tag and is no longer what `releases/latest`
+serves. The installer's `dev` carries the BO4 pass and `Arya` in the bot list; both repos' CI is
+green on the commits above. See [Current pointers](#current-pointers) for the table.
