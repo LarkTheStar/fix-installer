@@ -13,20 +13,20 @@ this folder is the notebook.
 | Thing | Value |
 |---|---|
 | Repository | `https://github.com/LarkTheStar/codhq-shield-launcher` (public) |
-| Fork `main` | `0937a36`; base `5387cae` (`v1.1.4-cb.26`) |
+| Fork `main` | `9fabaf9`; base `5387cae` (`v1.1.4-cb.26`) |
 | Installer `main` | code `038e28d` (fast-forwarded from `73cfd6d`), then this record's docs commits; CI green on `038e28d`: Tests run `46309486472`, 285/285 both shells |
 | Product name | CodHQ Shield Launcher |
 | Binary | `Shield_Launcher.exe` (name kept on purpose, see [10-decisions.md](10-decisions.md)) |
-| Version macros | `LAUNCHER_VERSION "1.1.4"`, `CODHQ_VERSION "1.1.4-codhq.4"` |
-| `--version` output | `codhq v1.1.4-codhq.4` |
-| CI on the fork | green: Build `46500275458` (`0937a36`); the release run below |
-| Release published | **yes** — `v1.1.4-codhq.4`, latest (published 2026-11-30 19:55:58Z); exe 1,477,632 bytes `sha256:9138f7999646cd381781a082f772754c11fcfafcd384e08336c6e270e0f01384`, manifest 259 bytes |
-| Earlier releases | `v1.1.4-codhq.3` (`sha256:7bc5c028…`), `v1.1.4-codhq.2` (`sha256:2f229684…`) and `v1.1.4-codhq.1` (`sha256:7c84c445…`), still published at their own tags |
-| Release run | `46500368467` — all steps green, including the tag check |
-| Manifest | `releases/latest/download/launcher-manifest.json` resolves unauthenticated: `version 1.1.4-codhq.4`, `minimum 1.1.4`, the sha256 above |
-| Asset URL | `https://github.com/LarkTheStar/codhq-shield-launcher/releases/download/v1.1.4-codhq.4/Shield_Launcher.exe` |
+| Version macros | `LAUNCHER_VERSION "1.1.4"`, `CODHQ_VERSION "1.1.4-codhq.5"` |
+| `--version` output | `codhq v1.1.4-codhq.5` |
+| CI on the fork | green: Build `46507941328` (`9fabaf9`); the release run below |
+| Release published | **yes** — `v1.1.4-codhq.5`, latest (published 2026-11-30 20:38:04Z); exe 1,664,000 bytes `sha256:cca3f217c50967518963a44bae6a6a4af8e781ff415f73a09b7b719c061e4e65`, manifest 259 bytes |
+| Earlier releases | `v1.1.4-codhq.4` (`sha256:9138f799…`), `v1.1.4-codhq.3` (`sha256:7bc5c028…`), `v1.1.4-codhq.2` (`sha256:2f229684…`) and `v1.1.4-codhq.1` (`sha256:7c84c445…`), still published at their own tags |
+| Release run | `46507951881` — all steps green, including the tag check |
+| Manifest | `releases/latest/download/launcher-manifest.json` resolves unauthenticated: `version 1.1.4-codhq.5`, `minimum 1.1.4`, the sha256 above |
+| Asset URL | `https://github.com/LarkTheStar/codhq-shield-launcher/releases/download/v1.1.4-codhq.5/Shield_Launcher.exe` |
 | Live verification | 14/14 through the real `install.ps1` functions: a real `v1.1.4-codhq.1` exe is offered `1.1.4-codhq.2`, replaced (`.previous` kept) and read back as `v1.1.4-codhq.2`; the downloaded asset's hash equals the manifest's |
-| Next step | one run on a real BO4 install through the GUI — update prompt, then content sync |
+| Next step | one run on a real BO4 install through the GUI — the in-launcher update prompt offering `v1.1.4-codhq.5` from `.4`, the background picker, then content sync |
 
 ## Read these in this order
 

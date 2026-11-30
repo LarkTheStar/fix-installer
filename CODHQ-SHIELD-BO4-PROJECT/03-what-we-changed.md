@@ -28,8 +28,10 @@ Status words: **done** = in the tree and built or exercised. **deferred** = not 
 
 ## M1 — CodHQ branding
 
-`ui/index.html`, `ui/style.css`, `ui/app.js`, `images/launcher.png`, window title (`launcher_main.cpp`),
-`resources.rc`, `cli_args.cpp`.
+`ui/index.html`, `ui/style.css`, `ui/app.js`, `images/launcher.png` and `images/launcher.jpg` (both
+embedded as `UI_ART` / `UI_ART_CLASSIC`, the dock's Background picker switches between them and keeps
+the choice in `launcher-config.json`), window title (`launcher_main.cpp`), `ui.rc`, `resources.rc`,
+`cli_args.cpp`.
 
 `Segoe UI Black` wordmark, warm black `#090807`, off-white `#f7f4f1`, **one** orange accent
 `#f97316`, "CodHQ" white with the game name in orange, `btn-codhq` orange-outline buttons, chips for

@@ -178,15 +178,15 @@ harnesses pass against the new build too: `dist/Check-LauncherSyncLog.ps1` **6/6
 | Thing | Value |
 |---|---|
 | Repository | `https://github.com/LarkTheStar/codhq-shield-launcher` |
-| Fork `main` | `0937a36` |
+| Fork `main` | `9fabaf9` |
 | Base | `5387cae` (`v1.1.4-cb.26`) |
-| `CODHQ_VERSION` | `1.1.4-codhq.4` |
-| Latest release | `v1.1.4-codhq.4`, marked latest, exe `sha256:9138f799…` |
-| Earlier releases | `.3` (`sha256:7bc5c028…`), `.2` (`sha256:2f229684…`) and `.1` (`sha256:7c84c445…`), still published at their own tags |
-| Tags | `v1.1.4-codhq.1` … `v1.1.4-codhq.4` |
+| `CODHQ_VERSION` | `1.1.4-codhq.5` |
+| Latest release | `v1.1.4-codhq.5`, marked latest, exe `sha256:cca3f217…` |
+| Earlier releases | `.4` (`sha256:9138f799…`), `.3` (`sha256:7bc5c028…`), `.2` (`sha256:2f229684…`) and `.1` (`sha256:7c84c445…`), still published at their own tags |
+| Tags | `v1.1.4-codhq.1` … `v1.1.4-codhq.5` |
 | Installer `main` | code `038e28d` (fast-forwarded from `73cfd6d`), then this record's docs commits |
 | Installer `dev` | `0443a78` (Arya in the bot list, older lists refreshed, the launcher prompt recorded) |
-| Last green CI | release run `46500368467` (tag `v1.1.4-codhq.4`); installer Tests run `46502716625` on `dev` (`0443a78`), both shells, and Build exe run `46502716764` |
+| Last green CI | release run `46507951881` (tag `v1.1.4-codhq.5`) and Build `46507941328` (`9fabaf9`); installer Tests run `46502716625` on `dev` (`0443a78`), both shells, and Build exe run `46502716764` |
 
 ## Verification numbers, all from this work
 
@@ -432,15 +432,47 @@ manifest 259 bytes, and the downloaded asset's hash equals the manifest's and pr
 `codhq v1.1.4-codhq.4`. `releases/latest` resolves to `v1.1.4-codhq.4`, so a PC on `.3` is offered
 it by the setup utility once, and every release after this prompts in-app.
 
+## Background picker, published as `1.1.4-codhq.5`
+
+The two pictures the launcher has used are now a choice. `images/launcher.png` (the operator, our
+own art since `.3`) and `images/launcher.jpg` (the classic three blue panels the launcher showed
+before that) are both `RCDATA` resources (`UI_ART`, `UI_ART_CLASSIC`), served at `/launcher.png`
+and `/launcher-classic.jpg` with the game's `images/` folder as the fallback, so the launcher still
+has both pictures when it is run outside a game folder. A new dock button opens **Background**: two
+tiles that repaint the backdrop as you click (`body[data-art="classic"]` switches the picture and
+sizes it `cover`, the square art has its own dark edges), and the choice is written to
+`launcher-config.json` as `launcher.background` (`operator` / `classic`; anything else falls back to
+`operator`) through the same helper the volume uses, `save_launcher_entry`, now shared by the
+bool/int and string writers.
+
+Checked in the page at 1000x620 (Chromium on the `ui/` files, not the real window): both tiles
+render from the embedded pictures, clicking Classic repaints the backdrop to the panels art,
+clicking Operator restores ours, and `aria-pressed` follows the choice. `tools/build-launcher.ps1
+-Configuration Release -Platform x64` builds it, `tools/smoke-launcher.ps1` passes with
+`codhq v1.1.4-codhq.5`, and the tracked release copies match the build. Screenshots:
+`launcher-art-operator-1000.png`, `launcher-art-picker-1000.png`, `launcher-art-classic-1000.png`
+in the project root.
+
+Not verified: the picker inside the real WebView2 window (the window was not launched on the
+desktop) and the `launcher-config.json` round trip, which uses the same write path as the volume
+slider that already ships.
+
+Published 2026-11-30 as `v1.1.4-codhq.5` (release run `46507951881`, all steps green, including the
+tag check): asset `Shield_Launcher.exe` 1,664,000 bytes
+`sha256:cca3f217c50967518963a44bae6a6a4af8e781ff415f73a09b7b719c061e4e65`, manifest 259 bytes; the
+downloaded asset's hash equals the manifest's and prints `codhq v1.1.4-codhq.5`. `releases/latest`
+resolves to `v1.1.4-codhq.5`, so the `.4` on this PC is offered the update by the launcher itself
+the next time it opens.
+
 ## Current status — the last word
 
 Everything above is a chronological entry; where an earlier entry says the exe reports
 `1.1.4-codhq.1`, it describes the build at that moment. **The published launcher is
-`v1.1.4-codhq.4`**: `CODHQ_VERSION 1.1.4-codhq.4` at `0937a36`, tagged and released on 2026-11-30
-by run `46500368467` with
-`sha256:9138f7999646cd381781a082f772754c11fcfafcd384e08336c6e270e0f01384` (1,477,632 bytes), the exe
-printing `codhq v1.1.4-codhq.4`. `releases/latest` resolves to `v1.1.4-codhq.4` and its manifest
-serves version `1.1.4-codhq.4`, minimum `1.1.4`. `v1.1.4-codhq.3`
-(`sha256:7bc5c028…`) stays published at its own tag and is no longer what `releases/latest`
+`v1.1.4-codhq.5`**: `CODHQ_VERSION 1.1.4-codhq.5` at `9fabaf9`, tagged and released on 2026-11-30
+by run `46507951881` with
+`sha256:cca3f217c50967518963a44bae6a6a4af8e781ff415f73a09b7b719c061e4e65` (1,664,000 bytes), the exe
+printing `codhq v1.1.4-codhq.5`. `releases/latest` resolves to `v1.1.4-codhq.5` and its manifest
+serves version `1.1.4-codhq.5`, minimum `1.1.4`. `v1.1.4-codhq.4`
+(`sha256:9138f799…`) stays published at its own tag and is no longer what `releases/latest`
 serves. The installer's `dev` carries the BO4 pass and `Arya` in the bot list; both repos' CI is
 green on the commits above. See [Current pointers](#current-pointers) for the table.
