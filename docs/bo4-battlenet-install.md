@@ -136,6 +136,18 @@ third-party executable is shipped or run:
    request is started and read on a later tick (`HttpWebRequest.BeginGetResponse`), so a
    slow Agent never holds the window.
 
+   A download Battle.net is already running - queued by an earlier run of this utility, or
+   in Battle.net itself - is picked up when the panel opens: `/game/viper` says the product
+   is still on its way (not installed, not complete) and `/install/viper` that data is on
+   disk, and only then does the same watch take it over, so step 5 shows the live line
+   without an Install press. A product that was merely queued (0% and no bytes) is left to
+   the Install button, so a dead queue cannot make the row look busy for ever, and a
+   product Battle.net has no record of (`404`) leaves the row exactly as it was. Nothing is
+   queued, paused or changed by the check, and both requests use the same
+   start-now/read-later pair as the watch. While a download is followed, step 5 reads
+   `Waiting` even if Battle.net has already written the game's own exe into the folder,
+   because Battle.net writes that early and keeps downloading the rest.
+
    That wording is the reference tool's: `BNetInstaller/download-update-repair BO4.bat` is
    one line, `bnetinstaller.exe --prod viper --lang enus --dir "C:\Games\"`, and the exe
    prints `Install progress: N%` from this same `progress` field once a second. The

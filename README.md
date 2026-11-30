@@ -252,7 +252,10 @@ time, and the utility does each step itself:
    log carries the same progress as one line rewritten every second, in the words the old
    `bnetinstaller.exe` batch used - `Install progress: 4.7% (6.6 GB of 141.6 GB - 3.9 MB/s
    - 9h 47m left)` - the way a console progress row moves, instead of scrolling away under
-   a line a second. The log keeps working, and the
+   a line a second. Opening the panel while Battle.net is already downloading that game
+   (queued before, or from Battle.net itself) picks the download up by itself: `/game/viper`
+   says the product is still on its way and `/install/viper` that data is moving, and step 5
+   switches to the live line without pressing Install again. The log keeps working, and the
    row turns `Done` by itself when Battle.net has finished - then the panel asks whether
    Project BO4 goes in now. Battle.net
    downloads the game itself (tens of GB): this window can be closed, and pausing or

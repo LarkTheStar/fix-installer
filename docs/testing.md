@@ -89,7 +89,9 @@ refused, refreshes the panel once the sign-in answers and is stopped when the pa
 the
 step-5 download watch starts without blocking, writes the live progress (percent, size,
 speed, time left) into that row and rewrites one log line instead of appending a line a
-second, never
+second, a download Battle.net already has going is picked up when the panel opens
+(`/game/viper` then `/install/viper`; a queued-but-idle product or a `404` leaves the
+Install button alone; an exe already in the folder does not hide a running download), never
 waits inside a tick even against an Agent that does not answer, queues the game once, ends
 complete / handed over / timed out, offers the Project BO4 client by itself only after a
 finished download (yes installs it, no leaves step 6's button, nothing is asked when it is

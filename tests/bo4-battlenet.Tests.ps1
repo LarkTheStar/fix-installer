@@ -226,7 +226,11 @@ Describe 'Queuing Black Ops 4 in Battle.net' {
     # The download is followed by a DispatcherTimer; the type lives in WindowsBase.
     BeforeAll { Add-Type -AssemblyName WindowsBase }
 
-    AfterEach { Stop-BattleNetGameWatch }
+    AfterEach {
+        Stop-BattleNetGameWatch
+        Stop-Bo4DownloadAdopt
+        $global:Bo4SetupPanel = $null
+    }
 
     It 'sends the install, the folder and the language, then follows the download' {
         $folder = Join-Path $TestDrive 'bo4-happy'
@@ -1296,6 +1300,137 @@ Describe 'Watching the Black Ops 4 download' {
             $global:TestPollAnswers = $null
             $global:OutputBox = $saved.Box; $global:LogEntries = $saved.Entries; $global:LogFilter = $saved.Filter
             $global:LogAutoScroll = $saved.Auto; $global:LogMaxLines = $saved.Max
+        }
+    }
+
+    It 'picks up a download Battle.net already has going when the panel opens' {
+        Mock Test-BattleNetInstalled { $true }
+        Mock Get-BattleNetSession { [pscustomobject]@{ Installed = $true; SignedIn = $true; Running = $true; Error = '' } }
+        Mock Get-CatalogGameFolder { 'C:\BO4-download-test' }
+        Mock Test-CatalogGameFolder { $false }
+        Mock Test-GameClientInstalled { $false }
+        Mock Get-BattleNetAgent { [pscustomobject]@{ Base = 'http://127.0.0.1:1'; Port = 0; Token = 'test-token'; ProcessId = 0; Owned = $false; AgentPath = ''; LogDirectory = '' } }
+        Mock Start-BattleNetProgressPoll { [pscustomobject]@{ Request = $null; Async = $null; Call = $null; Deadline = [DateTime]::UtcNow.AddSeconds(20) } }
+        $global:TestPollAnswers = [System.Collections.Generic.Queue[object]]::new()
+        Mock Complete-BattleNetProgressPoll { $global:TestPollAnswers.Dequeue() }
+        $game = Get-CatalogGame -Id 'bo4'
+        $window = New-Bo4SetupWindow -Game $game -Steps @(Get-Bo4SetupSteps -Game $game)
+        $global:Bo4SetupPanel = $window
+        try {
+            # Before anything is pressed, step 5 only offers Install: no watch, plain text.
+            @(Get-Bo4SetupSteps -Game $game)[4].State | Should -Be 'To do'
+            $null = Start-Bo4DownloadAdopt -Game $game -Steps @(Get-Bo4SetupSteps -Game $game)
+            $global:Bo4DownloadAdopt | Should -Not -BeNullOrEmpty
+
+            # /game/viper: not installed and not finished. /install/viper: 44.7 GB of 152 GB
+            # already on disk - the download an earlier session queued is still running.
+            $global:TestPollAnswers.Enqueue([pscustomobject]@{ Ok = $true; Status = 200; Error = ''
+                Data = [pscustomobject]@{ installed = $false; download_complete = $false; local_version = '' } })
+            $global:TestPollAnswers.Enqueue([pscustomobject]@{ Ok = $true; Status = 200; Error = ''
+                Data = [pscustomobject]@{ progress = 0.316; playable = $false; download_complete = $false; paused = $false
+                    download_current = @(48000000000, 0, 0); download_total = @(152032150462, 0, 0)
+                    download_rate = 4117477; estimated_time_in_sec = 25200 } })
+            for ($tick = 0; $tick -lt 8 -and $null -eq $global:BattleNetGameWatch; $tick++) { Update-Bo4DownloadAdopt }
+
+            # The check handed over to the real watch, and step 5 says Waiting from now on.
+            Test-BattleNetGameWatching | Should -BeTrue
+            $global:Bo4DownloadAdopt | Should -BeNullOrEmpty
+            @(Get-Bo4SetupSteps -Game $game)[4].State | Should -Be 'Waiting'
+            @(@(Get-Bo4SetupSteps -Game $game)[4].Buttons).Count | Should -Be 0
+
+            # And that watch shows the same live line an Install press would have shown.
+            $global:TestPollAnswers.Enqueue([pscustomobject]@{ Ok = $true; Status = 200; Error = ''
+                Data = [pscustomobject]@{ progress = 0.316; playable = $false; download_complete = $false; paused = $false
+                    download_current = @(48000000000, 0, 0); download_total = @(152032150462, 0, 0)
+                    download_rate = 4117477; estimated_time_in_sec = 25200 } })
+            Update-BattleNetGameWatch
+            Format-BattleNetProgressLine -Watch $global:BattleNetGameWatch | Should -Be 'Install progress: 31.6% (44.7 GB of 141.6 GB - 3.93 MB/s - 7h 00m left)'
+            @(Get-Bo4SetupSteps -Game $game)[4].Detail | Should -Match 'downloading the game: 31\.6%'
+        } finally {
+            $global:TestPollAnswers = $null
+            $window.Close()
+        }
+    }
+
+    It 'shows the live progress when the exe is in the folder but Battle.net keeps downloading' {
+        Mock Test-BattleNetInstalled { $true }
+        Mock Get-BattleNetSession { [pscustomobject]@{ Installed = $true; SignedIn = $true; Running = $true; Error = '' } }
+        Mock Get-CatalogGameFolder { 'C:\BO4-download-test' }
+        # Battle.net writes BlackOps4.exe long before the download is done.
+        Mock Test-CatalogGameFolder { $true }
+        Mock Test-GameClientInstalled { $false }
+        Mock Get-BattleNetAgent { [pscustomobject]@{ Base = 'http://127.0.0.1:1'; Port = 0; Token = 'test-token'; ProcessId = 0; Owned = $false; AgentPath = ''; LogDirectory = '' } }
+        Mock Start-BattleNetProgressPoll { [pscustomobject]@{ Request = $null; Async = $null; Call = $null; Deadline = [DateTime]::UtcNow.AddSeconds(20) } }
+        $global:TestPollAnswers = [System.Collections.Generic.Queue[object]]::new()
+        Mock Complete-BattleNetProgressPoll { $global:TestPollAnswers.Dequeue() }
+        $game = Get-CatalogGame -Id 'bo4'
+        $window = New-Bo4SetupWindow -Game $game -Steps @(Get-Bo4SetupSteps -Game $game)
+        $global:Bo4SetupPanel = $window
+        try {
+            # The row would say Done on its own; Battle.net's own record says otherwise.
+            @(Get-Bo4SetupSteps -Game $game)[4].State | Should -Be 'Done'
+            $global:TestPollAnswers.Enqueue([pscustomobject]@{ Ok = $true; Status = 200; Error = ''
+                Data = [pscustomobject]@{ installed = $false; download_complete = $false; local_version = '' } })
+            $global:TestPollAnswers.Enqueue([pscustomobject]@{ Ok = $true; Status = 200; Error = ''
+                Data = [pscustomobject]@{ progress = 0.316; playable = $false; download_complete = $false; paused = $false
+                    download_current = @(48000000000, 0, 0); download_total = @(152032150462, 0, 0)
+                    download_rate = 4117477; estimated_time_in_sec = 25200 } })
+            $null = Start-Bo4DownloadAdopt -Game $game -Steps @(Get-Bo4SetupSteps -Game $game)
+            for ($tick = 0; $tick -lt 8 -and $null -eq $global:BattleNetGameWatch; $tick++) { Update-Bo4DownloadAdopt }
+
+            Test-BattleNetGameWatching | Should -BeTrue
+            # The watch reads the same answer next, and its line replaces "Done".
+            $global:TestPollAnswers.Enqueue([pscustomobject]@{ Ok = $true; Status = 200; Error = ''
+                Data = [pscustomobject]@{ progress = 0.316; playable = $false; download_complete = $false; paused = $false
+                    download_current = @(48000000000, 0, 0); download_total = @(152032150462, 0, 0)
+                    download_rate = 4117477; estimated_time_in_sec = 25200 } })
+            Update-BattleNetGameWatch
+            $steps = @(Get-Bo4SetupSteps -Game $game)
+            $steps[4].State | Should -Be 'Waiting'
+            $steps[4].Detail | Should -Match 'downloading the game: 31\.6%'
+            @($steps[4].Buttons).Count | Should -Be 0
+        } finally {
+            $global:TestPollAnswers = $null
+            $window.Close()
+        }
+    }
+
+    It 'leaves the Install button alone when nothing is downloading' {
+        Mock Test-BattleNetInstalled { $true }
+        Mock Get-BattleNetSession { [pscustomobject]@{ Installed = $true; SignedIn = $true; Running = $true; Error = '' } }
+        Mock Get-CatalogGameFolder { 'C:\BO4-download-test' }
+        Mock Test-CatalogGameFolder { $false }
+        Mock Test-GameClientInstalled { $false }
+        Mock Get-BattleNetAgent { [pscustomobject]@{ Base = 'http://127.0.0.1:1'; Port = 0; Token = 'test-token'; ProcessId = 0; Owned = $false; AgentPath = ''; LogDirectory = '' } }
+        Mock Start-BattleNetProgressPoll { [pscustomobject]@{ Request = $null; Async = $null; Call = $null; Deadline = [DateTime]::UtcNow.AddSeconds(20) } }
+        $global:TestPollAnswers = [System.Collections.Generic.Queue[object]]::new()
+        Mock Complete-BattleNetProgressPoll { $global:TestPollAnswers.Dequeue() }
+        $game = Get-CatalogGame -Id 'bo4'
+        $window = New-Bo4SetupWindow -Game $game -Steps @(Get-Bo4SetupSteps -Game $game)
+        $global:Bo4SetupPanel = $window
+        try {
+            # /game/viper says the product is already installed: there is nothing to follow.
+            $global:TestPollAnswers.Enqueue([pscustomobject]@{ Ok = $true; Status = 200; Error = ''
+                Data = [pscustomobject]@{ installed = $true; download_complete = $true; local_version = '1.23.5.27458377' } })
+            $null = Start-Bo4DownloadAdopt -Game $game -Steps @(Get-Bo4SetupSteps -Game $game)
+            for ($tick = 0; $tick -lt 8 -and $null -ne $global:Bo4DownloadAdopt; $tick++) { Update-Bo4DownloadAdopt }
+            $global:Bo4DownloadAdopt | Should -BeNullOrEmpty
+            $global:BattleNetGameWatch | Should -BeNullOrEmpty
+
+            # A product that was only queued (0% and no bytes) is left to the button too, so a
+            # dead queue cannot make step 5 look busy for ever.
+            $global:TestPollAnswers.Enqueue([pscustomobject]@{ Ok = $true; Status = 200; Error = ''
+                Data = [pscustomobject]@{ installed = $false; download_complete = $false; local_version = '' } })
+            $global:TestPollAnswers.Enqueue([pscustomobject]@{ Ok = $true; Status = 200; Error = ''
+                Data = [pscustomobject]@{ progress = 0; playable = $false; download_complete = $false; paused = $false } })
+            $null = Start-Bo4DownloadAdopt -Game $game -Steps @(Get-Bo4SetupSteps -Game $game)
+            for ($tick = 0; $tick -lt 8 -and $null -ne $global:Bo4DownloadAdopt; $tick++) { Update-Bo4DownloadAdopt }
+            $global:Bo4DownloadAdopt | Should -BeNullOrEmpty
+            $global:BattleNetGameWatch | Should -BeNullOrEmpty
+            @(Get-Bo4SetupSteps -Game $game)[4].State | Should -Be 'To do'
+        } finally {
+            $global:TestPollAnswers = $null
+            $window.Close()
         }
     }
 
