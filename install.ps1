@@ -5260,19 +5260,25 @@ function Invoke-ShieldContentSync {
 }
 
 # The client's custom bot names: project-bo4/bots.txt, one name per line. The client reads it
-# itself and logs "[ BOTS ]: Loaded %zu custom bot name(s) from ..." (its own stock names are
-# Not, NierPea, ATE47, Wanted, Divity and RealD4rk9). Our list goes in only when the file is
-# missing or still one of ours (the current list or a list we wrote before, like the seven names
-# .3 shipped), so names a player typed are never overwritten and an older install still gets the
-# new names.
-function Get-ShieldBotNames { return @('Lark_Star', 'Muhi', 'Rafie', 'Sharko', 'Slomo', 'xib', 'melly', 'Arya') }
+# itself and logs "[ BOTS ]: Loaded %zu custom bot name(s) from ...", then hands the names out in
+# the order the file lists them and starts over at the end, so a lobby with more bots than names
+# gets two called the same (the log shows Lark_Star again on the ninth bot). Our list therefore
+# keeps our names and adds the client's own original ones (Not, NierPea, ATE47, Wanted, Divity and
+# RealD4rk9, what Project BO4 shipped before bots.txt), fourteen in all: a full lobby still has a
+# name each. It goes in only when the file is missing or still one of ours (the current list or a
+# list we wrote before, like the seven or eight names .3 and earlier shipped), so names a player
+# typed are never overwritten and an older install still gets the new names.
+function Get-ShieldBotNames { return @('Lark_Star', 'Muhi', 'Rafie', 'Sharko', 'Slomo', 'xib', 'melly', 'Arya', 'Not', 'NierPea', 'ATE47', 'Wanted', 'Divity', 'RealD4rk9') }
 
-function Get-ShieldPreviousBotNames { return @('Lark_Star', 'Muhi', 'Rafie', 'Sharko', 'Slomo', 'xib', 'melly') }
+# every list we shipped before, newest first: an install that still has one is refreshed
+function Get-ShieldPreviousBotNames {
+    return @(, @('Lark_Star', 'Muhi', 'Rafie', 'Sharko', 'Slomo', 'xib', 'melly', 'Arya')) + @(, @('Lark_Star', 'Muhi', 'Rafie', 'Sharko', 'Slomo', 'xib', 'melly'))
+}
 
 # 'current' (already the list), 'ours' (a list we wrote before) or 'player' (edited by hand)
 function Compare-ShieldBotNames {
     param([string[]]$Lines = @())
-    $lists = @(, @(Get-ShieldBotNames)) + @(, @(Get-ShieldPreviousBotNames))
+    $lists = @(, @(Get-ShieldBotNames)) + @(Get-ShieldPreviousBotNames)
     for ($l = 0; $l -lt $lists.Count; $l++) {
         $list = @($lists[$l])
         if ($Lines.Count -ne $list.Count) { continue }
@@ -5317,8 +5323,10 @@ function Set-ShieldBotNamesForClient {
 }
 
 # Random bot skins and camos are the client's own "random bots" setting, kept in
-# project-bo4.json as lua.botsrandom. Setting it on every install would undo a player's
-# choice, so it is written only when the file exists and the key is missing.
+# project-bo4.json as lua.botsrandom: 1 on, 0 off. The client reads it as a number and only 1
+# turns it on, so a value like 10 is off in game (its own log says "set shield_botsrandom 0").
+# A 0 the player chose stays 0 and a missing key is written as 1, but any other value is fixed
+# back to 1 instead of being left as a setting the client quietly ignores.
 function Set-ShieldRandomBots {
     param([Parameter(Mandatory)][string]$GameFolder)
     $path = Join-Path $GameFolder 'project-bo4.json'
@@ -5329,9 +5337,12 @@ function Set-ShieldRandomBots {
     $lua = $null
     if ($null -ne $data.PSObject.Properties['lua']) { $lua = $data.PSObject.Properties['lua'].Value }
     if ($null -ne $lua -and $null -ne $lua.PSObject.Properties['botsrandom']) {
-        $value = [int]$lua.PSObject.Properties['botsrandom'].Value
-        if ($value -ne 1) { Write-Info 'Random bot skins and camos are off in Shield Settings > Misc (random bots); turn them on there to get different skins.' }
-        return $false
+        $value = [string]$lua.PSObject.Properties['botsrandom'].Value
+        if ($value -eq '0') { Write-Info 'Random bot skins and camos are off in Shield Settings > Misc (random bots), or with the launcher''s Random bot skins switch; turn it on there to get different skins.'; return $false }
+        if ($value -eq '1') { return $false }
+        $null = Set-JsonSettingValues -Path $path -Values @{ 'lua.botsrandom' = 1 }
+        Write-Ok ("Random bot skins and camos were set to {0}, which Shield's client reads as off; project-bo4.json now has lua.botsrandom = 1 again (the launcher's Random bot skins switch turns it off)." -f $value)
+        return $true
     }
     $null = Set-JsonSettingValues -Path $path -Values @{ 'lua.botsrandom' = 1 }
     Write-Ok 'Random bot skins and camos turned on for Shield''s client (project-bo4.json: lua.botsrandom = 1); Shield Settings > Misc shows it as random bots.'

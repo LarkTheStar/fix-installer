@@ -2278,7 +2278,7 @@ Describe "Shield's own download and the client's settings" {
         $first = Set-ShieldBotNames -GameFolder $folder
         $first.Written | Should -BeTrue
         $first.Reason | Should -Be 'written'
-        @(Get-Content -LiteralPath (Join-Path $folder 'project-bo4\bots.txt')) | Should -Be @('Lark_Star', 'Muhi', 'Rafie', 'Sharko', 'Slomo', 'xib', 'melly', 'Arya')
+        @(Get-Content -LiteralPath (Join-Path $folder 'project-bo4\bots.txt')) | Should -Be @('Lark_Star', 'Muhi', 'Rafie', 'Sharko', 'Slomo', 'xib', 'melly', 'Arya', 'Not', 'NierPea', 'ATE47', 'Wanted', 'Divity', 'RealD4rk9')
         # a second install finds its own list and writes nothing again
         $second = Set-ShieldBotNames -GameFolder $folder
         $second.Written | Should -BeFalse
@@ -2294,7 +2294,11 @@ Describe "Shield's own download and the client's settings" {
         $result = Set-ShieldBotNames -GameFolder $folder
         $result.Written | Should -BeTrue
         $result.Reason | Should -Be 'updated'
-        @(Get-Content -LiteralPath $path) | Should -Be @('Lark_Star', 'Muhi', 'Rafie', 'Sharko', 'Slomo', 'xib', 'melly', 'Arya')
+        @(Get-Content -LiteralPath $path) | Should -Be @('Lark_Star', 'Muhi', 'Rafie', 'Sharko', 'Slomo', 'xib', 'melly', 'Arya', 'Not', 'NierPea', 'ATE47', 'Wanted', 'Divity', 'RealD4rk9')
+        # and so does the eight-name list a recent install wrote
+        [IO.File]::WriteAllText($path, "Lark_Star`r`nMuhi`r`nRafie`r`nSharko`r`nSlomo`r`nxib`r`nmelly`r`nArya`r`n")
+        (Set-ShieldBotNames -GameFolder $folder).Reason | Should -Be 'updated'
+        @(Get-Content -LiteralPath $path).Count | Should -Be 14
     }
 
     It 'keeps a bot list the player edited' {
@@ -2321,6 +2325,18 @@ Describe "Shield's own download and the client's settings" {
         [IO.File]::WriteAllText($path, '{"lua":{"botsrandom":0}}')
         Set-ShieldRandomBots -GameFolder $folder | Should -BeFalse
         [int](Get-Content -LiteralPath $path -Raw | ConvertFrom-Json).lua.botsrandom | Should -Be 0
+    }
+
+    It 'puts a random bots value the client reads as off back to 1' {
+        $folder = Join-Path $TestDrive 'shield-random-bots-bad-value'
+        $null = New-Item -ItemType Directory -Path $folder -Force
+        $path = Join-Path $folder 'project-bo4.json'
+        # the client only reads 1 as on: project-bo4.json holding 10 logs "set shield_botsrandom 0"
+        [IO.File]::WriteAllText($path, '{"lua":{"botsrandom":10}}')
+        Set-ShieldRandomBots -GameFolder $folder | Should -BeTrue
+        [int](Get-Content -LiteralPath $path -Raw | ConvertFrom-Json).lua.botsrandom | Should -Be 1
+        # and a value already on is left alone
+        Set-ShieldRandomBots -GameFolder $folder | Should -BeFalse
     }
 
     It 'does not create project-bo4.json just to set a default' {

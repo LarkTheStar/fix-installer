@@ -506,6 +506,33 @@ port. Everything above is a real WebView2 window, and the clicks are devtools in
 than a hand on the mouse. No source change was needed, so nothing was rebuilt or republished for
 this check.
 
+## Random bot skins, bot names and the background picture (after a real session)
+
+A real session's `project-bo4.log` showed two things worth fixing. First, the client hands bot
+names out in `project-bo4\bots.txt` order and starts over at the end: eight names were assigned
+in order (`Lark_Star`, `Muhi`, ... `Arya`) and the ninth bot got `Lark_Star` again, so a lobby
+with more bots than names has two called the same. `bots.txt` now lists our eight names and then
+the client's own original six (`Not`, `NierPea`, `ATE47`, `Wanted`, `Divity`, `RealD4rk9`, what
+Project BO4 shipped before the file existed), fourteen in all, which is more than a full lobby;
+the installer still only writes the file when it is missing or still one of ours (the seven- and
+eight-name lists from earlier builds are refreshed, a hand-written list is kept).
+
+Second, `project-bo4.json` held `lua.botsrandom: 10` and the client's own log said
+`set shield_botsrandom 0;`: the setting is read as a number and only 1 turns random outfits on,
+so anything else is silently off. `Set-ShieldRandomBots` now writes 1 when the key is missing,
+leaves a 0 the player chose alone, and puts any other value back to 1 (with an `[OK]` line saying
+what it found). The launcher's Client settings renders `lua.botsrandom` as a **Random bot skins**
+switch instead of a free number field, so it can only write the 1 or 0 the client reads: clicked
+off, `project-bo4.json` went to `"botsrandom": 0`; clicked on, back to `1` (read from the file
+both times, in the real `.7` window).
+
+The classic background picture (700x600) was fitted to the window's height, which left a bare
+black band beside it in the 1000x620 window; both pictures now use `background-size: cover`, and
+a screenshot of the real window shows the art edge to edge. The build is `1.1.4-codhq.7`
+(`tools/build-launcher.ps1` + `tools/smoke-launcher.ps1` both pass) and it is copied into the
+install at `D:\bo4_game_files\project-bo4\launcher`; `releases/latest` still serves `.6`, so
+nothing was published. The `.6` exe is kept at `D:\Shield_Launcher-codhq.6-backup.exe`.
+
 ## The download tracker and Play Client, checked on this PC
 
 The installer's own `Invoke-ShieldContentSync` was run against `D:\bo4_game_files` with Target

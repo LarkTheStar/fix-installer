@@ -180,12 +180,17 @@ speed or time left.
 
 The install and every update also write `project-bo4\bots.txt`, the file the client itself
 reads (`[ BOTS ]: Loaded %zu custom bot name(s) from ...`): Lark_Star, Muhi, Rafie, Sharko,
-Slomo, xib, melly and Arya, one per line. The file is written only when it is missing or still
-one of our own lists (a folder with the seven names an older install wrote is refreshed), so a
-player's own names are never overwritten. Random bot skins and camos
-are not a file of ours: they are the client's `lua.botsrandom` setting in `project-bo4.json`
-(Shield Settings > Misc), which the install sets to 1 only when the key is absent and never
-flips back off.
+Slomo, xib, melly and Arya first, then the client's own original names (Not, NierPea, ATE47,
+Wanted, Divity and RealD4rk9), fourteen one per line. The client hands the names out in file
+order and starts over at the end, so a lobby with more bots than names gets two called the
+same; a full lobby now has a name each, and a player who wants more can add lines of their own.
+The file is written only when it is missing or still one of our own lists (a folder with the
+seven or eight names an older install wrote is refreshed), so a player's own names are never
+overwritten. Random bot skins and camos are not a file of ours: they are the client's
+`lua.botsrandom` setting in `project-bo4.json` (Shield Settings > Misc, or the launcher's
+**Random bot skins** switch under Client settings), which the install sets to 1 only when the
+key is absent and never flips a 0 back on. The client reads only 1 as on (a 10 logs
+`set shield_botsrandom 0`), so a value that is neither 0 nor 1 is put back to 1.
 
 ## The languages in step 4
 
