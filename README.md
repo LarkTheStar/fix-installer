@@ -268,8 +268,10 @@ time, and the utility does each step itself:
    box with the action to take, and the same line in the log - not as a stack trace.
 6. **Project BO4 client** - **Install Project BO4 (Shield)** backs up your
    `BlackOps4.exe` and `LPC` files, puts the build the client supports in place and
-   downloads Shield's client files (about 2.2 GB). Once Battle.net has finished the
-   download the panel asks the same question by itself instead of waiting to be pressed;
+   downloads Shield's client files (about 2.2 GB). While Battle.net is still downloading
+   the game the row stays `Waiting` with no button: Battle.net writes the game's exe into
+   the folder early, but the supported build goes in only once the download has finished.
+   Once it has, the panel asks the same question by itself instead of waiting to be pressed;
    answering no leaves the button there for later.
 
 If you already have the game folder, **Change folder** and Install Project BO4 are all

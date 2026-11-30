@@ -6887,10 +6887,13 @@ function Get-Bo4SetupSteps {
     $client = @($Game.Clients) | Select-Object -First 1
     $clientInstalled = $false
     if ($folder -and $null -ne $client) { $clientInstalled = Test-GameClientInstalled -GameFolder $folder -ClientId $client.Id }
+    # The client goes in only once Battle.net has finished: its exe lands in the folder long
+    # before the download is done, and putting the supported build over a game that is still
+    # being written would be undone by the next patch step.
     $steps.Add([pscustomobject]@{ Id = 'client'; Number = 6; Title = 'Project BO4 client'
-        Detail = $(if ($clientInstalled) { 'Installed. Play Online or Offline on the card, then press Play Client in Shield''s launcher.' } elseif (-not $hasGame) { 'Available once the game is installed.' } else { 'Puts the build the client supports (and the LPC files) in place, with your own BlackOps4.exe and LPC backed up first, and downloads Shield''s client files (about 2.2 GB).' })
-        State = $(if ($clientInstalled) { 'Done' } elseif ($hasGame) { 'To do' } else { 'Waiting' })
-        Buttons = $(if (-not $clientInstalled -and $hasGame) { @(@{ Label = 'Install Project BO4 (Shield)'; Action = 'client' }) } else { @() }) })
+        Detail = $(if ($clientInstalled) { 'Installed. Play Online or Offline on the card, then press Play Client in Shield''s launcher.' } elseif ($downloading) { 'Available once Battle.net has finished downloading the game: this row turns To do then, and nothing else has to be pressed.' } elseif (-not $hasGame) { 'Available once the game is installed.' } else { 'Puts the build the client supports (and the LPC files) in place, with your own BlackOps4.exe and LPC backed up first, and downloads Shield''s client files (about 2.2 GB).' })
+        State = $(if ($clientInstalled) { 'Done' } elseif ($downloading -or -not $hasGame) { 'Waiting' } else { 'To do' })
+        Buttons = $(if (-not $clientInstalled -and $hasGame -and -not $downloading) { @(@{ Label = 'Install Project BO4 (Shield)'; Action = 'client' }) } else { @() }) })
     return $steps.ToArray()
 }
 

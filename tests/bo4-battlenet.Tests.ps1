@@ -1367,7 +1367,8 @@ Describe 'Watching the Black Ops 4 download' {
         $window = New-Bo4SetupWindow -Game $game -Steps @(Get-Bo4SetupSteps -Game $game)
         $global:Bo4SetupPanel = $window
         try {
-            # The row would say Done on its own; Battle.net's own record says otherwise.
+            # The row would say Done on its own, because the exe is already in the folder;
+            # Battle.net's own record says otherwise.
             @(Get-Bo4SetupSteps -Game $game)[4].State | Should -Be 'Done'
             $global:TestPollAnswers.Enqueue([pscustomobject]@{ Ok = $true; Status = 200; Error = ''
                 Data = [pscustomobject]@{ installed = $false; download_complete = $false; local_version = '' } })
@@ -1391,6 +1392,56 @@ Describe 'Watching the Black Ops 4 download' {
             @($steps[4].Buttons).Count | Should -Be 0
         } finally {
             $global:TestPollAnswers = $null
+            $window.Close()
+        }
+    }
+
+    It 'waits to install the client until Battle.net has finished downloading' {
+        Mock Test-BattleNetInstalled { $true }
+        Mock Get-BattleNetSession { [pscustomobject]@{ Installed = $true; SignedIn = $true; Running = $true; Error = '' } }
+        Mock Get-CatalogGameFolder { 'C:\BO4-download-test' }
+        # Battle.net writes the game's own exe into the folder long before the download ends.
+        Mock Test-CatalogGameFolder { $true }
+        Mock Test-GameClientInstalled { $false }
+        Mock Get-BattleNetAgent { [pscustomobject]@{ Base = 'http://127.0.0.1:1'; Port = 0; Token = 'test-token'; ProcessId = 0; Owned = $false; AgentPath = ''; LogDirectory = '' } }
+        Mock Start-BattleNetProgressPoll { [pscustomobject]@{ Request = $null; Async = $null; Call = $null; Deadline = [DateTime]::UtcNow.AddSeconds(20) } }
+        $global:TestPollAnswers = [System.Collections.Generic.Queue[object]]::new()
+        Mock Complete-BattleNetProgressPoll { $global:TestPollAnswers.Dequeue() }
+        $game = Get-CatalogGame -Id 'bo4'
+        $window = New-Bo4SetupWindow -Game $game -Steps @(Get-Bo4SetupSteps -Game $game)
+        $global:Bo4SetupPanel = $window
+        try {
+            # The exe alone would make the row offer the client while 140 GB are still coming.
+            @(Get-Bo4SetupSteps -Game $game)[5].State | Should -Be 'To do'
+            @(@(Get-Bo4SetupSteps -Game $game)[5].Buttons).Count | Should -Be 1
+
+            $global:TestPollAnswers.Enqueue([pscustomobject]@{ Ok = $true; Status = 200; Error = ''
+                Data = [pscustomobject]@{ installed = $false; download_complete = $false; local_version = '' } })
+            $global:TestPollAnswers.Enqueue([pscustomobject]@{ Ok = $true; Status = 200; Error = ''
+                Data = [pscustomobject]@{ progress = 0.316; playable = $false; download_complete = $false; paused = $false
+                    download_current = @(48000000000, 0, 0); download_total = @(152032150462, 0, 0)
+                    download_rate = 4117477; estimated_time_in_sec = 25200 } })
+            $null = Start-Bo4DownloadAdopt -Game $game -Steps @(Get-Bo4SetupSteps -Game $game)
+            for ($tick = 0; $tick -lt 8 -and $null -eq $global:BattleNetGameWatch; $tick++) { Update-Bo4DownloadAdopt }
+            Test-BattleNetGameWatching | Should -BeTrue
+
+            # While the download runs the client waits, with no button to press.
+            $steps = @(Get-Bo4SetupSteps -Game $game)
+            $steps[5].State | Should -Be 'Waiting'
+            @($steps[5].Buttons).Count | Should -Be 0
+            $steps[5].Detail | Should -Match 'once Battle.net has finished downloading the game'
+
+            # Once it has finished the row turns To do and offers the client again.
+            $global:TestPollAnswers.Enqueue([pscustomobject]@{ Ok = $true; Status = 200; Error = ''
+                Data = [pscustomobject]@{ progress = 1.0; playable = $true; download_complete = $true } })
+            Update-BattleNetGameWatch
+            $after = @(Get-Bo4SetupSteps -Game $game)
+            $after[5].State | Should -Be 'To do'
+            @($after[5].Buttons).Count | Should -Be 1
+            @($after[5].Buttons)[0].Label | Should -Be 'Install Project BO4 (Shield)'
+        } finally {
+            $global:TestPollAnswers = $null
+            $global:Bo4SetupOfferClient = $false
             $window.Close()
         }
     }
