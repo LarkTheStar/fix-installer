@@ -4530,6 +4530,15 @@ function Install-GameClient {
     if ($game.NeedsGameFirst -and -not (Test-CatalogGameFolder -Game $game -Folder $GameFolder)) {
         throw "$($game.Name) itself is not in $GameFolder yet. Install it with Battle.net first (Set up $($game.Name)), then install $($client.Name). Nothing was changed."
     }
+    # ... and the download must have finished: Battle.net lays the game's own exe down first
+    # and keeps filling in the rest, so the folder alone would let the client in with most of
+    # the game still on its way, where its exe and LPC files are patched over minutes later.
+    if ($game.NeedsGameFirst -and $null -ne $game.BattleNet) {
+        $download = Get-BattleNetDownloadState -Game $game
+        if ($download.Kind -eq 'downloading') {
+            throw (New-BlockedError ('Battle.net is still downloading ' + $game.Name + ' (' + $download.Status + '). ' + $client.Name + ' goes on top of the finished game, so it waits for that download: nothing was changed. Let Battle.net finish it (open Set up ' + $game.Name + ' to watch it there), and the client is offered by itself once it is done.'))
+        }
+    }
     # Battle.net's own language choice for the product follows the language picked in the
     # setup panel (English (US) until the player picks another).
     if ($game.BattleNet) { $null = Set-BattleNetProductLocale -Product $game.BattleNet.RegistryProduct -Locale (Get-CatalogGameLocale -Game $game) }
@@ -5703,6 +5712,47 @@ function Get-BattleNetProductState {
     if ($null -ne $data.PSObject.Properties['install_dir']) { $state.InstallDir = [string]$data.install_dir }
     if ($null -ne $data.PSObject.Properties['local_version']) { $state.LocalVersion = [string]$data.local_version }
     if ($null -ne $data.PSObject.Properties['update_progress']) { $state.UpdateProgress = [double]$data.update_progress }
+    return $state
+}
+
+# Is the game Battle.net installs really all there, or still coming down? The game's own exe
+# is laid down in the first minutes of a 150 GB download, so the folder cannot answer that;
+# /game/viper and /install/viper can. Kind is 'complete', 'downloading' (Status says how
+# far) or 'unknown': no Agent, an Agent that refuses, or no record of the product at all (a
+# download stopped in Battle.net leaves none, and a folder holding the game is then all
+# there is to go on, so nothing is blocked by it).
+function Get-BattleNetDownloadState {
+    param([Parameter(Mandatory)]$Game, [int]$TimeoutSeconds = 8)
+    $state = [pscustomobject]@{ Kind = 'unknown'; Percent = 0.0; Status = ''; Error = '' }
+    $spec = $Game.BattleNet
+    if ($null -eq $spec) { return $state }
+    $agent = $null
+    try { $agent = Get-BattleNetAgent -NoStart } catch { $agent = $null }
+    if ($null -eq $agent -or -not $agent.Base -or -not $agent.Token) { return $state }
+    $uid = [string]$spec.Uid
+    $product = Get-BattleNetProductState -Base $agent.Base -Uid $uid -Token $agent.Token -TimeoutSeconds $TimeoutSeconds
+    if (-not $product.Ok) { $state.Error = [string]$product.Error; return $state }
+    if ($product.Installed -or $product.DownloadComplete) { $state.Kind = 'complete'; return $state }
+    $call = Invoke-BattleNetAgentCall -Base $agent.Base -Path ('/install/' + $uid) -Token $agent.Token -TimeoutSeconds $TimeoutSeconds
+    if (-not $call.Ok) { $state.Error = [string]$call.Error; return $state }
+    $data = $call.Data
+    if ($null -ne $data -and $null -ne $data.PSObject.Properties['download_complete'] -and [bool]$data.download_complete) {
+        $state.Kind = 'complete'; return $state
+    }
+    # Recorded and not finished: the same numbers step 5 shows while it waits.
+    $watch = New-BattleNetGameWatch
+    if ($null -ne $data -and $null -ne $data.PSObject.Properties['progress']) {
+        # The Agent's progress is a fraction of 1; the rows show percent.
+        $watch.PercentDetail = [double]$data.progress * 100
+        $watch.Percent = [int][Math]::Floor([Math]::Max(0.0, [double]$data.progress) * 100)
+    }
+    $watch.Bytes = Get-BattleNetByteCount -Data $data -Name 'download_current'
+    $watch.BytesTotal = Get-BattleNetByteCount -Data $data -Name 'download_total'
+    if ($null -ne $data -and $null -ne $data.PSObject.Properties['download_rate']) { $watch.Rate = [double]$data.download_rate }
+    if ($null -ne $data -and $null -ne $data.PSObject.Properties['paused']) { $watch.Paused = [bool]$data.paused }
+    $state.Kind = 'downloading'
+    $state.Percent = $watch.PercentDetail
+    $state.Status = Get-BattleNetDownloadStatus -Watch $watch
     return $state
 }
 

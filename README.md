@@ -271,8 +271,12 @@ time, and the utility does each step itself:
    downloads Shield's client files (about 2.2 GB). While Battle.net is still downloading
    the game the row stays `Waiting` with no button: Battle.net writes the game's exe into
    the folder early, but the supported build goes in only once the download has finished.
-   Once it has, the panel asks the same question by itself instead of waiting to be pressed;
-   answering no leaves the button there for later.
+   The install itself checks that with Battle.net's own record of the download, so a press
+   from anywhere else (the game's card, a leftover button) is refused with one sentence and
+   nothing is changed while the download runs; a Battle.net that cannot be asked is closed
+   or signed out, which means no download is running, and nothing is held back then. Once
+   the download has finished the panel asks the same question by itself instead of waiting
+   to be pressed; answering no leaves the button there for later.
 
 If you already have the game folder, **Change folder** and Install Project BO4 are all
 you need: a folder that already holds `BlackOps4.exe` never shows the setup panel, and

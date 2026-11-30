@@ -2157,3 +2157,54 @@ Describe 'Step 3 turning Done by itself' {
         Should -Invoke Stop-Bo4SignInWatch -Times 1 -Exactly
     }
 }
+
+Describe 'The Project BO4 client waits for the download' {
+    BeforeAll {
+        # Battle.net lays the game's own exe down in the first minutes of the download, so a
+        # folder that passes the game check says nothing about the download being finished.
+        $script:bo4DownloadFolder = Join-Path $TestDrive 'bo4-still-downloading'
+        $null = New-Item -ItemType Directory -Path $script:bo4DownloadFolder -Force
+        [IO.File]::WriteAllText((Join-Path $script:bo4DownloadFolder 'BlackOps4.exe'), 'placeholder')
+    }
+
+    It 'refuses while Battle.net is still downloading the game' {
+        # Battle.net's own record: 2.9% of the download is on disk, the rest is on its way.
+        # The mock runs inside the code under test, where a local $agent would hide this
+        # one, so the server is held in a global the mock can always see.
+        $global:Bo4TestDownloadAgent = Start-TestAgentServer -Progress @(0.029)
+        try {
+            Mock Get-BattleNetAgent { New-TestAgent $global:Bo4TestDownloadAgent }
+            $refused = $null
+            try { $null = Install-GameClient -GameId 'bo4' -ClientId 'shield' -GameFolder $script:bo4DownloadFolder } catch { $refused = $_ }
+            $refused | Should -Not -BeNullOrEmpty -Because 'the client must not go on top of a game that is still downloading'
+            $refused.Exception.Message | Should -Match 'still downloading'
+            $refused.Exception.Message | Should -Match '2\.9%'
+            $refused.Exception.Message | Should -Match 'nothing was changed'
+            [bool]$refused.Exception.Data['CodhqBlocked'] | Should -BeTrue
+            # One message for the player, not a stack trace, and nothing written to the folder.
+            @(Get-ChildItem -LiteralPath $script:bo4DownloadFolder -Force).Count | Should -Be 1
+        } finally { Stop-TestAgentServer $global:Bo4TestDownloadAgent; $global:Bo4TestDownloadAgent = $null }
+    }
+
+    It 'goes ahead once Battle.net has finished the download' {
+        # The same folder, and Battle.net's record now says the download is complete.
+        $global:Bo4TestDownloadAgent = Start-TestAgentServer -Progress @(1.0)
+        try {
+            Mock Get-BattleNetAgent { New-TestAgent $global:Bo4TestDownloadAgent }
+            Mock Set-BattleNetProductLocale { $true }
+            # The install plan is the first thing after the checks: stopping there proves the
+            # client was let through, without downloading 2 GB in a test.
+            Mock Get-ClientInstallPlan { throw 'install plan reached' }
+            { Install-GameClient -GameId 'bo4' -ClientId 'shield' -GameFolder $script:bo4DownloadFolder } | Should -Throw '*install plan reached*'
+        } finally { Stop-TestAgentServer $global:Bo4TestDownloadAgent; $global:Bo4TestDownloadAgent = $null }
+    }
+
+    It 'does not block when Battle.net cannot be asked about the download' {
+        # Battle.net closed or signed out: no download can be running, so the folder that
+        # holds the game is all there is to go on and a reinstall is not refused.
+        Mock Get-BattleNetAgent { throw 'Battle.net is not running' }
+        Mock Set-BattleNetProductLocale { $true }
+        Mock Get-ClientInstallPlan { throw 'install plan reached' }
+        { Install-GameClient -GameId 'bo4' -ClientId 'shield' -GameFolder $script:bo4DownloadFolder } | Should -Throw '*install plan reached*'
+    }
+}

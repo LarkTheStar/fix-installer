@@ -92,7 +92,10 @@ speed, time left) into that row and rewrites one log line instead of appending a
 second, a download Battle.net already has going is picked up when the panel opens
 (`/game/viper` then `/install/viper`; a queued-but-idle product or a `404` leaves the
 Install button alone; an exe already in the folder does not hide a running download), the
-client row waits (no button) while that download runs and offers itself once it is done, never
+client row waits (no button) while that download runs and offers itself once it is done, the
+client install itself refusing a game Battle.net is still downloading (its percentage in the
+one message, nothing written to the folder) and going ahead once that record says complete or
+cannot be asked at all, never
 waits inside a tick even against an Agent that does not answer, queues the game once, ends
 complete / handed over / timed out, offers the Project BO4 client by itself only after a
 finished download (yes installs it, no leaves step 6's button, nothing is asked when it is
