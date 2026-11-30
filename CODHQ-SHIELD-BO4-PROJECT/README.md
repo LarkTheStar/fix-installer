@@ -26,7 +26,7 @@ this folder is the notebook.
 | Manifest | `releases/latest/download/launcher-manifest.json` resolves unauthenticated: `version 1.1.4-codhq.6`, `minimum 1.1.4`, the sha256 above |
 | Asset URL | `https://github.com/LarkTheStar/codhq-shield-launcher/releases/download/v1.1.4-codhq.6/Shield_Launcher.exe` |
 | Live verification | 14/14 through the real `install.ps1` functions: a real `v1.1.4-codhq.1` exe is offered `1.1.4-codhq.2`, replaced (`.previous` kept) and read back as `v1.1.4-codhq.2`; the downloaded asset's hash equals the manifest's |
-| Next step | one run on a real BO4 install through the GUI — the in-launcher update prompt offering `v1.1.4-codhq.6` from `.4`, the background picker, then content sync |
+| Next step | the installer's own download tracker on a real 2.2 GB content sync (the launcher's game files are already up to date on this PC), then a game launch; the in-launcher update prompt and the background picker are verified in the real window (see `12-state-log.md`) |
 
 ## Read these in this order
 

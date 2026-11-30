@@ -472,6 +472,40 @@ downloaded `.6` asset's hash equals the manifest's and prints `codhq v1.1.4-codh
 launcher itself the next time it opens. Checked in the page at 1000x620 and in a wide window:
 centered, no over-zoom, both tiles switch and mark the choice.
 
+## The picker and the update offer, checked in the real window on this PC
+
+`D:\bo4_game_files\project-bo4\launcher` carried `codhq v1.1.4-codhq.4` (1,477,632 bytes). The
+launcher was started with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`, so
+its own WebView2 window could be driven and read through the Chromium devtools protocol
+(`dist/cdp.js`, gitignored scratch): real mouse events dispatched at the page's coordinates, not
+synthetic OS input and not the browser preview.
+
+Update offer, from the `.4` window at 1000x620: the update dialog was open with "Launcher
+1.1.4-codhq.6 is out, you have 1.1.4-codhq.4. It restarts itself once updated.", `#version` read
+`1.1.4-codhq.4` and there was no `#open-art` button, as `.4` has none. Clicking **Update now** with
+a real mouse event wrote `launcher updated to 1.1.4-codhq.6` to `shield_launcher.log` at 02:32:05,
+and the exe on disk became 1,664,000 bytes
+`sha256:eaaab825b075342fef72c6ab12839889330443e19a2c5fef3d337ab8120d7993`, byte-identical to
+`releases/latest` (`v1.1.4-codhq.6`, the same hash in its manifest). The next log line reads
+`launcher 1.1.4-codhq.6, our build 1.1.4-codhq.6, update not needed`.
+
+Picker, in the `.6` window the update installed (1000x620): `#open-art` present, the Background
+dialog listing both tiles with Operator selected. Clicking Classic repainted the backdrop to
+`launcher-classic.jpg` (`auto 100%`) and moved `aria-pressed` to Classic, and
+`launcher-config.json` went from no `background` key to `"launcher": { "closeLauncherOnPlay":
+false, "background": "classic" }`. After closing every launcher process and starting the exe
+again, the window opened on `1.1.4-codhq.6` with `data-art="classic"` and the Classic tile still
+pressed; clicking Operator repainted back and wrote `"background": "operator"`. Screenshots:
+`launcher-real-update-offer.png`, `launcher-real-picker.png`, `launcher-real-classic.png`,
+`launcher-real-restart-classic.png`, `launcher-real-operator.png`.
+
+Could not be automated: attaching to the window the updater relaunches itself. `restart_launcher()`
+starts the new exe while the old WebView2 still holds the debug port, so the relaunched instance
+came up without it; the applied build was inspected by starting that same exe (hash above) with the
+port. Everything above is a real WebView2 window, and the clicks are devtools input events rather
+than a hand on the mouse. No source change was needed, so nothing was rebuilt or republished for
+this check.
+
 ## Current status — the last word
 
 Everything above is a chronological entry; where an earlier entry says the exe reports
