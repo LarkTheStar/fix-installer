@@ -333,6 +333,14 @@ $global:WorkerWatcherFallbackPid = 0
 $global:WorkerWatcherAnnounced = $false
 $global:WorkerWatcherMethod = 'Normal'
 $global:WorkerWatcherStartedAt = [DateTime]::MinValue
+# The Set up Black Ops 4 panel while it is on screen, so the Battle.net install wait can
+# refresh it when the setup ends, and the wait itself (Start-BattleNetClientInstall).
+$global:Bo4SetupPanel = $null
+$global:Bo4SetupDetailBlocks = $null
+# The download watch ends by asking for this: the panel's loop offers the client then.
+$global:Bo4SetupOfferClient = $false
+$global:BattleNetInstallWait = $null
+$global:BattleNetGameWatch = $null
 
 $codDepotIds = "1938091 1938092 1938093 1938094 1938095 1938096 1938097 1938098 1938099 1962660 1962661 1962662 1962663 1962664 1962665 1962666 1962667 1962668 1962669 2014030 2014031 2014032 2014033 2014034 2014035 2014036 2014037 2014038 2014039 2014040 2014041 2014042 2014043 2014044 2014045 2014046 2014047 2014048 2014049 2014050 2014051 2014052 2014053 2014054 2014055 2014056 2014057 2014058 2014059 2014060 2014061 2014062 2014063 2014064 2014065 2014066 2014067 2014068 2014069 2014070 2014071 2014072 2014073 2014074 2014075 2014076 2014077 2014078 2014079 2014080 2014081 2014082 2014083 2014084 2014085 2014086 2014087 2014088 2014089 2014261 2014262 2014263 2014264 2014265 2014266 2014267 2014268 2014269 2021992 2021993 2021994 2021995 2021996 2021997 2021998 2021999 2053672 2053673 2053674 2053675 2053676 2053677 2053678 2053679 2062851 2062852 2062853 2062854 2062855 2062856 2062857 2062858 2062859 2120531 2120532 2120533 2120534 2120535 2120536 2120537 2120538 2120539 2127792 2127793 2127794 2127795 2127796 2127797 2127798 2127799 2134251 2134252 2134253 2134254 2134255 2134256 2134257 2134258 2134259 2137911 2137912 2137913 2137914 2137915 2137916 2137917 2137918 2137919 2139273 2139274 2139275 2139276 2139277 2139278 2139279 2170979 2228971 2228972 2228973 2228974 2228975 2228976 2228977 2228978 2228979 2278281 2278282 2278283 2278284 2278285 2278286 2278287 2278288 2278289 2316851 2519060 2625839 2790671 2790672 2790673 2790674 2790675 2790676 2790677 2790678 2790679 2790690 2790691 2790692 2790693 2790694 2790695 2790696 2790697 2790698 2790699 3180215 3180216 3180217 3180218 3180219 3203381 3203382 3203383 3203384 3203385 3203386 3203387 3203388 3203389 3203391 3203392 3203393 3203394 3203395 3203396 3203397 3203398 3203399 3203401 3203402 3203403 3203404 3203405 3203406 3203407 3203408 3203409 3203411 3203412 3203413 3203414 3203415 3203416 3203417 3203418 3203419 4085076 4085077 4085078 4085079 4085081 4085082 4085083 4085084 4085085 4085086 4085087 4085088 4085089 4085091 4085092 4085093 4085094 4085095 4085096 4085097 4085098 4085099 4085111 4085112 4085113 4085114 4085115 4085116 4085117 4085118 4085119 4085121 4085122 4085123 4085124 4085125 4085126 4085127 4085128 4085129 4085131 4085132 4085133 4085134 4085135 4085136 4085137 4085138 4085139 4098661 4098662 4098663 4098664 4098665 4098666 4098667 4098668 4098669 4435490 4435500 4435510 5092423 5092424 5092425 5092426 5092427 5092428 5092429 5092431 5092432 5092433 5092434 5092435 5092436 5092437 5092438 5092439 5092441 5092442 5092443 5092444 5092445 5092446 5092447 5092448 5092449 5092461 5092462 5092463 5092464 5092465 5092466 5092467 5092468 5092469 5092491 5092492 5092493 5092494 5092495 5092496 5092497 5092498 5092499 5092511 5092512 5092513 5092514 5092515 5092516 5092517 5092518 5092519 5177101 5177102 5177103 5177104 5177105 5177106 5177107 5177108 5177109" -split ' '
 
@@ -3048,7 +3056,7 @@ function Get-GameCatalog {
             # Its client never goes into a folder the game is not in yet (NeedsGameFirst).
             AllowEmptyFolder = $true; NeedsGameFirst = $true
             BattleNet = [pscustomobject]@{ Product = 'viper'; Uid = 'viper'; Locale = 'enUS'; RegistryProduct = 'VIPR'
-                SetupLabel = 'Set up Black Ops 4'; GetUrl = 'https://download.battle.net/en-us/?platform=windows'
+                SetupLabel = 'Set up Black Ops 4'; GetUrl = (Get-BattleNetInstallerUrl)
                 # Every language Battle.net offers to install Black Ops 4 in, English (US)
                 # first. This is the game's own list from Battle.net's product config for
                 # viper (its display_locales), not the generic TACT locale list the guide
@@ -5453,7 +5461,7 @@ function Get-BattleNetAgent {
     } else {
         if ($NoStart) { return $null }
         $agentPath = Get-BattleNetAgentExecutable -AgentDirectory $agentDirectory
-        if (-not $agentPath) { throw "Battle.net's Agent was not found. Install Battle.net from https://download.battle.net/en-us/?platform=windows, sign in, then try again." }
+        if (-not $agentPath) { throw "Battle.net's Agent was not found. Install Battle.net from $(Get-BattleNetInstallerUrl), sign in, then try again." }
         $result.AgentPath = $agentPath
         $started = Start-Process -FilePath $agentPath -ArgumentList '--internalclienttools' -PassThru -ErrorAction Stop
         $result.Owned = $true
@@ -5564,46 +5572,221 @@ function Set-BattleNetProductLocale {
     return $true
 }
 
-# Watches the download the Agent runs. A 401/403 means Battle.net itself took the
-# install over (it keeps downloading), which is success for us, not a failure.
-function Wait-BattleNetInstall {
-    param([Parameter(Mandatory)][string]$Base, [Parameter(Mandatory)][string]$Uid, [string]$Token = '', [int]$WatchMinutes = 360, [int]$PollSeconds = 2)
-    $state = [pscustomobject]@{ Complete = $false; HandedOver = $false; Percent = 0; Playable = $false; Error = '' }
-    $activity = 'Installing Call of Duty: Black Ops 4'
-    $deadline = [DateTime]::UtcNow.AddMinutes($WatchMinutes)
-    $logged = -10
-    $failures = 0
-    while ([DateTime]::UtcNow -lt $deadline) {
-        Start-Sleep -Seconds $PollSeconds
-        Invoke-UiPump
-        $poll = Invoke-BattleNetAgentCall -Base $Base -Path ('/install/' + $Uid) -Token $Token -TimeoutSeconds 30
-        if (-not $poll.Ok) {
-            if ([int]$poll.Status -in @(401, 403, 404)) { $state.HandedOver = $true; $state.Error = [string]$poll.Error; Write-Progress -Activity $activity -Completed; return $state }
-            $failures++
-            if ($failures -ge 5) { $state.HandedOver = $true; $state.Error = [string]$poll.Error; Write-Progress -Activity $activity -Completed; return $state }
-            continue
-        }
-        $failures = 0
-        $data = $poll.Data
-        $progress = 0.0
-        if ($null -ne $data -and $null -ne $data.PSObject.Properties['progress']) { $progress = [double]$data.progress }
-        $state.Percent = [int][Math]::Max(0, [Math]::Min(100, [Math]::Round($progress * 100)))
-        if ($null -ne $data -and $null -ne $data.PSObject.Properties['playable']) { $state.Playable = [bool]$data.playable }
-        $complete = $false
-        if ($null -ne $data -and $null -ne $data.PSObject.Properties['download_complete']) { $complete = [bool]$data.download_complete }
-        $status = 'Download: {0}%{1}' -f $state.Percent, $(if ($state.Playable) { ' (playable)' } else { '' })
-        Write-Progress -Activity $activity -Status $status -PercentComplete $state.Percent
-        if ($state.Percent -ge ($logged + 10)) { Write-Info ('Battle.net download: ' + $status); $logged = $state.Percent }
-        if ($complete -or $state.Percent -ge 100) {
-            $state.Complete = $true
-            Write-Progress -Activity $activity -Completed
-            return $state
-        }
+# The installer Battle.net itself hands out. It answers with Battle.net-Setup.exe (the
+# live installer, whatever version is current), instead of a page that starts the download
+# afterwards. Nothing in it is tied to a country or a language, so it is the same address
+# for everyone; the setup itself asks which language to use. The double slash some copies of
+# it carry is not needed.
+function Get-BattleNetInstallerUrl {
+    return 'https://downloader.battle.net/download/getInstallerForGame?os=win&gameProgram=BATTLENET_APP&version=Live'
+}
+
+# One progress request to the Agent, started without waiting for its answer: a download that
+# runs for hours must never take the window's thread down with it while a reply is on its
+# way. The answer is read on a later tick (Complete-BattleNetProgressPoll), so nothing in
+# either function blocks.
+function Start-BattleNetProgressPoll {
+    param([Parameter(Mandatory)][string]$Base, [Parameter(Mandatory)][string]$Path, [string]$Token = '', [int]$TimeoutSeconds = 20)
+    $poll = [pscustomobject]@{ Request = $null; Async = $null; Call = $null; Deadline = [DateTime]::UtcNow.AddSeconds([Math]::Max(2, $TimeoutSeconds)) }
+    try {
+        $request = [Net.HttpWebRequest]::Create($Base.TrimEnd('/') + $Path)
+        $request.Method = 'GET'
+        $request.UserAgent = 'phoenix-agent/1.0'
+        $request.KeepAlive = $false
+        if ($Token) { $request.Headers['Authorization'] = $Token }
+        $poll.Request = $request
+        $poll.Async = $request.BeginGetResponse($null, $null)
+    } catch {
+        $poll.Call = [pscustomobject]@{ Ok = $false; Status = 0; Data = $null; Error = $_.Exception.Message }
     }
-    Write-Progress -Activity $activity -Completed
-    $state.HandedOver = $true
-    $state.Error = 'Battle.net is still downloading; watch it in Battle.net.'
-    return $state
+    return $poll
+}
+
+# What a started poll answered, or $null while it is still on its way: the caller keeps the
+# poll and looks again on its next tick instead of waiting for it here. An Agent that never
+# answers is aborted at the poll's own deadline, which counts as a failed poll, not a freeze.
+function Complete-BattleNetProgressPoll {
+    param([Parameter(Mandatory)]$Poll)
+    if ($null -ne $Poll.Call) { return $Poll.Call }
+    if ($null -eq $Poll.Async -or $null -eq $Poll.Request) { return $null }
+    if (-not $Poll.Async.IsCompleted) {
+        if ([DateTime]::UtcNow -lt $Poll.Deadline) { return $null }
+        try { $Poll.Request.Abort() } catch { }
+        $Poll.Call = [pscustomobject]@{ Ok = $false; Status = 0; Data = $null; Error = 'The Agent did not answer in time.' }
+        return $Poll.Call
+    }
+    $response = $null
+    try {
+        $response = $Poll.Request.EndGetResponse($Poll.Async)
+        $reader = New-Object IO.StreamReader($response.GetResponseStream())
+        try { $text = $reader.ReadToEnd() } finally { $reader.Dispose() }
+        $data = $null
+        if (-not [string]::IsNullOrWhiteSpace($text)) { $data = $text | ConvertFrom-Json }
+        # Battle.net's Agent reports its own refusals as an "error" code in a 200 answer,
+        # the same way Invoke-BattleNetAgentCall treats them.
+        if ($null -ne $data -and $null -ne $data.PSObject.Properties['error'] -and [int]$data.error -gt 0) {
+            $Poll.Call = [pscustomobject]@{ Ok = $false; Status = 200; Data = $data; Error = $text }
+        } else {
+            $Poll.Call = [pscustomobject]@{ Ok = $true; Status = 200; Data = $data; Error = '' }
+        }
+    } catch {
+        $status = 0; $text = ''
+        $failed = $null
+        try { $failed = $_.Exception.Response } catch { }
+        if ($failed) {
+            try { $status = [int]$failed.StatusCode } catch { }
+            try {
+                $reader = New-Object IO.StreamReader($failed.GetResponseStream())
+                try { $text = $reader.ReadToEnd() } finally { $reader.Dispose() }
+            } catch { }
+        }
+        $message = if ([string]::IsNullOrWhiteSpace($text)) { $_.Exception.Message } else { $text }
+        $Poll.Call = [pscustomobject]@{ Ok = $false; Status = $status; Data = $null; Error = $message }
+    } finally {
+        if ($null -ne $response) { try { $response.Close() } catch { } }
+    }
+    return $Poll.Call
+}
+
+# Step 5's text while Battle.net downloads the game: used by the panel and by the watch
+# itself, so the live text and a freshly built panel always say the same thing.
+function Get-Bo4DownloadDetail {
+    $watch = $global:BattleNetGameWatch
+    $percent = 0
+    $playable = $false
+    if ($null -ne $watch) { $percent = [int]$watch.Percent; $playable = [bool]$watch.Playable }
+    return ('Battle.net is downloading the game: {0}%{1}. It keeps going in Battle.net even if this window is closed, and this row turns Done when it has finished.' -f $percent, $(if ($playable) { ' (playable)' } else { '' }))
+}
+
+# Live text in the panel that is open now: step 5's download progress is written into the
+# row's own text as it moves, so the panel is not closed and rebuilt every few seconds.
+function Set-Bo4SetupStepDetail {
+    param([Parameter(Mandatory)][string]$StepId, [string]$Text = '')
+    $blocks = $global:Bo4SetupDetailBlocks
+    if ($null -eq $blocks -or -not $blocks.ContainsKey($StepId)) { return $false }
+    try { $blocks[$StepId].Text = $Text; return $true } catch { return $false }
+}
+
+# Is the game being downloaded right now? While it is, step 5 reads Waiting and offers no
+# Install button, so the same download cannot be queued twice.
+function Test-BattleNetGameWatching {
+    $watch = $global:BattleNetGameWatch
+    return ($null -ne $watch -and [string]$watch.State -eq 'Watching')
+}
+
+function Stop-BattleNetGameWatch {
+    $watch = $global:BattleNetGameWatch
+    if ($null -ne $watch -and $null -ne $watch.Timer) {
+        try { $watch.Timer.Stop() } catch { }
+        $watch.Timer = $null
+    }
+    if ($null -ne $watch -and $null -ne $watch.Poll) {
+        try { if ($null -ne $watch.Poll.Request) { $watch.Poll.Request.Abort() } } catch { }
+        $watch.Poll = $null
+    }
+    $global:BattleNetGameWatch = $null
+}
+
+# Starts watching the download the Agent runs, and returns at once: the timer reads the
+# Agent every few seconds, so the window keeps painting and taking clicks for however long
+# Battle.net takes. A 401/403 means Battle.net itself took the install over (it keeps
+# downloading), which is success for us, not a failure.
+function Start-BattleNetGameWatch {
+    param([Parameter(Mandatory)]$Watch, [Parameter(Mandatory)][string]$Base, [Parameter(Mandatory)][string]$Uid,
+          [string]$Token = '', [int]$WatchMinutes = 360, [int]$PollSeconds = 2)
+    $Watch.Base = $Base; $Watch.Uid = $Uid; $Watch.Token = $Token
+    $Watch.WatchMinutes = [Math]::Max(1, $WatchMinutes)
+    $Watch.State = 'Watching'
+    $Watch.StartedUtc = [DateTime]::UtcNow
+    $Watch.Deadline = $Watch.StartedUtc.AddMinutes($Watch.WatchMinutes)
+    $Watch.NextHeartbeatSeconds = 300
+    $global:BattleNetGameWatch = $Watch
+    try {
+        $timer = New-Object System.Windows.Threading.DispatcherTimer
+        $timer.Interval = [TimeSpan]::FromSeconds([Math]::Max(1, $PollSeconds))
+        # A plain scriptblock: a closure would not see this script's own functions.
+        $timer.Add_Tick({ param($sender, $eventArgs) Update-BattleNetGameWatch })
+        $timer.Start()
+        $Watch.Timer = $timer
+    } catch {
+        # No dispatcher (a console run): nothing would ever read the progress, so say so
+        # rather than leaving a row that claims to be watching for ever.
+        $Watch.Timer = $null
+        $Watch.State = 'Queued'
+        $Watch.Error = $_.Exception.Message
+        $global:BattleNetGameWatch = $null
+        Write-Info 'Battle.net has the install, but this window cannot follow its progress: watch the download in Battle.net.'
+        return $Watch
+    }
+    Write-Info ('Watching the download without holding the window: step 5 shows the progress, and it keeps going in Battle.net (up to {0} minute(s) of watching; it can be paused there too).' -f [int]$Watch.WatchMinutes)
+    return $Watch
+}
+
+# One tick of the download watch. It starts a request, reads the one that has already
+# answered, and returns: no sleep and no loop, so the window is free between ticks.
+function Update-BattleNetGameWatch {
+    $watch = $global:BattleNetGameWatch
+    if ($null -eq $watch -or [string]$watch.State -ne 'Watching') { return }
+    if ([DateTime]::UtcNow -ge $watch.Deadline) {
+        Stop-BattleNetGameWatch
+        $watch.State = 'TimedOut'; $watch.HandedOver = $true
+        $watch.Error = 'Battle.net is still downloading; watch it in Battle.net.'
+        Write-Warn ('Battle.net was still downloading ({0}%) when the watch ran out after {1} minute(s). It keeps going in Battle.net: press Install Black Ops 4 again once it is there, or check it in Battle.net.' -f [int]$watch.Percent, [int]$watch.WatchMinutes)
+        Update-Bo4SetupPanelAfterWait
+        return
+    }
+    if ($null -eq $watch.Poll) {
+        $watch.Poll = Start-BattleNetProgressPoll -Base $watch.Base -Path ('/install/' + $watch.Uid) -Token $watch.Token
+    }
+    $call = $null
+    if ($null -ne $watch.Poll) { $call = Complete-BattleNetProgressPoll -Poll $watch.Poll }
+    if ($null -eq $call) { return }
+    $watch.Poll = $null
+    if (-not $call.Ok) {
+        if ([int]$call.Status -in @(401, 403, 404)) {
+            Stop-BattleNetGameWatch
+            $watch.State = 'HandedOver'; $watch.HandedOver = $true; $watch.Error = [string]$call.Error
+            Write-Info "Battle.net has the install: $(if ($watch.Error) { $watch.Error } else { 'watch it in Battle.net.' })"
+            Update-Bo4SetupPanelAfterWait
+            return
+        }
+        $watch.Failures = [int]$watch.Failures + 1
+        if ($watch.Failures -ge 5) {
+            Stop-BattleNetGameWatch
+            $watch.State = 'HandedOver'; $watch.HandedOver = $true; $watch.Error = [string]$call.Error
+            Write-Warn "Battle.net stopped answering about the download, so it is no longer watched: $(if ($watch.Error) { $watch.Error } else { 'no reason given' }). The download itself keeps going in Battle.net."
+            Update-Bo4SetupPanelAfterWait
+            return
+        }
+        return
+    }
+    $watch.Failures = 0
+    $data = $call.Data
+    $progress = 0.0
+    if ($null -ne $data -and $null -ne $data.PSObject.Properties['progress']) { $progress = [double]$data.progress }
+    $watch.Percent = [int][Math]::Max(0, [Math]::Min(100, [Math]::Round($progress * 100)))
+    if ($null -ne $data -and $null -ne $data.PSObject.Properties['playable']) { $watch.Playable = [bool]$data.playable }
+    $complete = $false
+    if ($null -ne $data -and $null -ne $data.PSObject.Properties['download_complete']) { $complete = [bool]$data.download_complete }
+    $status = 'Download: {0}%{1}' -f $watch.Percent, $(if ($watch.Playable) { ' (playable)' } else { '' })
+    $null = Set-Bo4SetupStepDetail -StepId 'install' -Text (Get-Bo4DownloadDetail)
+    if ($watch.Percent -ge ([int]$watch.Logged + 10)) { Write-Info ('Battle.net download: ' + $status); $watch.Logged = $watch.Percent }
+    $elapsed = [int]([DateTime]::UtcNow - $watch.StartedUtc).TotalSeconds
+    if ($elapsed -ge [int]$watch.NextHeartbeatSeconds) {
+        $watch.NextHeartbeatSeconds = $elapsed + 300
+        Write-Info ('Still downloading: {0}% after {1} minute(s). Battle.net keeps it going; the panel follows it.' -f $watch.Percent, [int][Math]::Floor($elapsed / 60))
+    }
+    if ($complete -or $watch.Percent -ge 100) {
+        Stop-BattleNetGameWatch
+        $watch.State = 'Complete'; $watch.Complete = $true
+        Write-Ok 'Done! Battle.net has downloaded the game.'
+        # The client is offered by itself, the question step 6 asks: the flag is set here and
+        # asked in the panel's own loop (Update-Bo4SetupPanelAfterWait closes the panel and
+        # that loop runs again), because a question must never open inside this tick.
+        $global:Bo4SetupOfferClient = $true
+        Update-Bo4SetupPanelAfterWait
+        return
+    }
 }
 
 # Queues the game in Battle.net. Nothing of the game itself is downloaded by this
@@ -5617,14 +5800,20 @@ function Invoke-BattleNetInstall {
     # The language the player picked in the panel (English (US) until they pick another).
     $locale = if ([string]::IsNullOrWhiteSpace($Locale)) { Get-CatalogGameLocale -Game $Game } else { $Locale }
     $folder = [IO.Path]::GetFullPath($GameFolder).TrimEnd('\')
-    $result = [pscustomobject]@{ Ok = $false; Complete = $false; HandedOver = $false; Percent = 0; Folder = $folder; Locale = $locale; Error = '' }
+    $result = [pscustomobject]@{ Ok = $false; State = ''; Complete = $false; HandedOver = $false; Percent = 0; Playable = $false; Folder = $folder; Locale = $locale; Error = ''
+        Base = ''; Uid = ''; Token = ''; WatchMinutes = $WatchMinutes; StartedUtc = [DateTime]::UtcNow; Deadline = [DateTime]::UtcNow
+        Logged = -10; NextHeartbeatSeconds = 300; Failures = 0; Poll = $null; Timer = $null }
     if (Test-CatalogGameFolder -Game $Game -Folder $folder) {
         Write-Ok "$($Game.Name) is already in $folder; nothing to install."
-        $result.Ok = $true; $result.Complete = $true; return $result
+        $result.Ok = $true; $result.Complete = $true; $result.State = 'Done'; return $result
+    }
+    if (Test-BattleNetGameWatching) {
+        Write-Info 'Battle.net is already downloading this game: step 5 follows it, and it keeps going in Battle.net even if this window is closed.'
+        return $global:BattleNetGameWatch
     }
     if (Test-SandboxMode) {
         Write-Host "[SANDBOX] Would queue $uid ($locale) into $folder in Battle.net, then watch its progress." -ForegroundColor DarkYellow
-        $result.Ok = $true; $result.Complete = $true; return $result
+        $result.Ok = $true; $result.Complete = $true; $result.State = 'Done'; return $result
     }
     if (-not (Test-Path -LiteralPath $folder -PathType Container)) { $null = New-Item -ItemType Directory -Path $folder -Force }
     $items = @(Get-ChildItem -LiteralPath $folder -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '.codhq-*' })
@@ -5655,18 +5844,178 @@ function Invoke-BattleNetInstall {
     if (-not $started.Ok -and [int]$started.Status -notin @(0, 403, 404)) { Write-Warn "Battle.net did not confirm the start ($($started.Error)); watching the install anyway." }
     $null = Set-BattleNetProductLocale -Product $spec.RegistryProduct -Locale $locale
     Write-Ok 'Queued. Battle.net downloads the game now: this window can be closed, and pausing or resuming happens in Battle.net.'
-    $watch = Wait-BattleNetInstall -Base $agent.Base -Uid $uid -Token $agent.Token -WatchMinutes $WatchMinutes
-    $result.Percent = $watch.Percent; $result.Complete = $watch.Complete; $result.HandedOver = $watch.HandedOver; $result.Error = $watch.Error
-    $result.Ok = ($watch.Complete -or $watch.HandedOver)
-    if ($watch.Complete) { Write-Ok 'Done! The game is ready to download; restart Battle.net to see its progress.' }
-    elseif ($watch.HandedOver) { Write-Info "Battle.net has the install: $(if ($watch.Error) { $watch.Error } else { 'watch it in Battle.net.' })" }
-    return $result
+    $result.Ok = $true
+    # The watch is a timer, not a loop: this returns straight away and the window stays
+    # usable for however long Battle.net takes (hours, on a slow line).
+    return (Start-BattleNetGameWatch -Watch $result -Base $agent.Base -Uid $uid -Token $agent.Token -WatchMinutes $WatchMinutes)
 }
 
 function Open-BattleNetDownload {
-    $url = 'https://download.battle.net/en-us/?platform=windows'
+    $url = Get-BattleNetInstallerUrl
     if (Test-SandboxMode) { Write-Host "[SANDBOX] Would open: $url" -ForegroundColor DarkYellow; return }
     try { $null = Start-Process -FilePath $url; Write-Ok "Opened $url" } catch { Write-Warn "Open this address yourself: $url" }
+}
+
+# Battle.net's own setup (Battle.net-Setup.exe, wherever it was downloaded to) while it
+# is still running: its own launch of Battle.net must not be raced with a second one.
+function Get-BattleNetSetupProcess {
+    return @(Get-Process -Name 'Battle.net*Setup*' -ErrorAction SilentlyContinue)
+}
+
+# Battle.net already open? Then a second copy is never started.
+function Start-BattleNetExecutable {
+    param([Parameter(Mandatory)][string]$Executable)
+    $result = [pscustomobject]@{ Started = $false; AlreadyRunning = $false; Error = '' }
+    if (@(Get-Process -Name 'Battle.net' -ErrorAction SilentlyContinue).Count -gt 0) {
+        $result.Started = $true; $result.AlreadyRunning = $true
+        return $result
+    }
+    try {
+        $null = Start-Process -FilePath $Executable
+        $result.Started = $true
+    } catch {
+        $result.Error = $_.Exception.Message
+    }
+    return $result
+}
+
+# Is step 2 waiting for Battle.net's setup right now? While it is, that row says Waiting
+# and offers no Install button, so the same wait cannot be started twice.
+function Test-BattleNetInstallWaiting {
+    $wait = $global:BattleNetInstallWait
+    return ($null -ne $wait -and [string]$wait.State -eq 'Waiting')
+}
+
+function Stop-BattleNetClientWait {
+    $wait = $global:BattleNetInstallWait
+    if ($null -ne $wait -and $null -ne $wait.Timer) {
+        try { $wait.Timer.Stop() } catch { }
+        $wait.Timer = $null
+    }
+    $global:BattleNetInstallWait = $null
+}
+
+# The panel is shown again by its own loop when a wait ends, so the row in front of the
+# player turns Done (or back to To do) without them pressing anything. The close is queued
+# on the window's dispatcher rather than run inside the timer's tick, so the panel's loop
+# starts outside the tick, the same way a pressed button starts it.
+function Update-Bo4SetupPanelAfterWait {
+    $panel = $global:Bo4SetupPanel
+    if ($null -eq $panel) { return }
+    if (-not $panel.IsVisible) { return }
+    $global:Bo4SetupChoice = 'refresh'
+    $close = [System.Action]{
+        $target = $global:Bo4SetupPanel
+        if ($null -eq $target) { return }
+        try { $target.Close() } catch { }
+    }
+    try { $null = $panel.Dispatcher.BeginInvoke($close, [System.Windows.Threading.DispatcherPriority]::Normal) }
+    catch { try { $close.Invoke() } catch { } }
+}
+
+# One poll of the wait, run by its DispatcherTimer on the UI thread: it reads the
+# registry and the process list and then returns. Nothing here waits, which is what
+# keeps the window painting and answering while Battle.net's setup runs.
+function Update-BattleNetClientWait {
+    $wait = $global:BattleNetInstallWait
+    if ($null -eq $wait -or [string]$wait.State -ne 'Waiting') { return }
+    $setup = @(Get-BattleNetSetupProcess)
+    $exe = Get-BattleNetExecutable
+    if ([DateTime]::UtcNow -ge $wait.Deadline) {
+        $wait.State = 'TimedOut'; $wait.TimedOut = $true
+        if ($exe) {
+            $wait.Executable = [string]$exe
+            Write-Warn "Battle.net is at $exe, but its setup has not closed yet. Open Battle.net yourself, or press Install Battle.net again."
+        } else {
+            Write-Warn 'Battle.net is not installed yet. Finish its setup, then press Install Battle.net again: it is started as soon as it is found.'
+        }
+        Stop-BattleNetClientWait
+        Update-Bo4SetupPanelAfterWait
+        return
+    }
+    if (-not $exe) {
+        # One line a minute, so the wait is visibly alive without flooding the log.
+        $elapsed = [int]([DateTime]::UtcNow - $wait.StartedUtc).TotalSeconds
+        if ($elapsed -ge [int]$wait.NextLogSeconds) {
+            $wait.NextLogSeconds = $elapsed + 60
+            Write-Info "Still waiting for the Battle.net setup to finish ($elapsed s): Battle.net is started by itself as soon as it is installed."
+        }
+        return
+    }
+    $wait.Executable = [string]$exe
+    if ($setup.Count -gt 0) {
+        # Battle.net's setup starts the client itself when it finishes, so it is never
+        # started here while its own setup is still running.
+        if (-not $wait.SetupAnnounced) {
+            $wait.SetupAnnounced = $true
+            Write-Info "Battle.net is installed at ${exe}: it is started here as soon as its setup closes."
+        }
+        return
+    }
+    if (-not $wait.InstalledAnnounced) { $wait.InstalledAnnounced = $true; Write-Ok "Battle.net is installed at $exe." }
+    $started = Start-BattleNetExecutable -Executable $exe
+    $wait.Started = $started.Started
+    $wait.State = 'Done'
+    if ($started.Error) { $wait.Error = [string]$started.Error }
+    Stop-BattleNetClientWait
+    if ($started.Error) { Write-Warn "Battle.net could not be started: $($started.Error) Open $exe yourself." }
+    elseif ($started.AlreadyRunning) { Write-Ok 'Battle.net is open. Sign in there, then press Check again.' }
+    else { Write-Ok 'Battle.net started. Sign in there (update it if it asks), then press Check again.' }
+    Update-Bo4SetupPanelAfterWait
+}
+
+# Step 2's action, without the freeze a polling loop would cause: the page is opened, the
+# wait is kept in $global:BattleNetInstallWait and a DispatcherTimer polls every few
+# seconds, so this returns at once and the window stays usable. When the setup closes the
+# client is started from wherever the player installed it, once.
+function Start-BattleNetClientInstall {
+    param([int]$TimeoutSeconds = 900, [int]$PollSeconds = 2)
+    $result = [pscustomobject]@{ State = 'Done'; Installed = $false; Executable = ''; Started = $false; TimedOut = $false; Error = ''
+        TimeoutSeconds = $TimeoutSeconds; StartedUtc = [DateTime]::UtcNow; Deadline = [DateTime]::UtcNow; NextLogSeconds = 60
+        SetupAnnounced = $false; InstalledAnnounced = $false; Timer = $null }
+    if (Test-BattleNetInstallWaiting) {
+        Write-Info 'Already waiting for Battle.net to finish installing: it is started by itself as soon as it is found.'
+        return $global:BattleNetInstallWait
+    }
+    if (Test-SandboxMode) {
+        Write-Host '[SANDBOX] Would open the Battle.net download page, watch for Battle.net to install without blocking the window, then start the Battle.net.exe it finds.' -ForegroundColor DarkYellow
+        return $result
+    }
+    $exe = Get-BattleNetExecutable
+    if ($exe) {
+        $result.Installed = $true
+        $result.Executable = [string]$exe
+        Write-Ok "Battle.net is installed at $exe."
+        $started = Start-BattleNetExecutable -Executable $exe
+        $result.Started = $started.Started
+        $result.Error = [string]$started.Error
+        if ($started.Error) { Write-Warn "Battle.net could not be started: $($started.Error) Open $exe yourself." }
+        elseif ($started.AlreadyRunning) { Write-Ok 'Battle.net is open. Sign in there, then press Check again.' }
+        else { Write-Ok 'Battle.net started. Sign in there (update it if it asks), then press Check again.' }
+        return $result
+    }
+    Open-BattleNetDownload
+    $minutes = [int][Math]::Ceiling($TimeoutSeconds / 60)
+    Write-Info "Waiting for Battle.net to finish installing: it is started by itself as soon as it is on this PC (up to $minutes minute(s), and this window stays usable meanwhile)."
+    $result.State = 'Waiting'
+    $result.StartedUtc = [DateTime]::UtcNow
+    $result.Deadline = $result.StartedUtc.AddSeconds($TimeoutSeconds)
+    $global:BattleNetInstallWait = $result
+    try {
+        $timer = New-Object System.Windows.Threading.DispatcherTimer
+        $timer.Interval = [TimeSpan]::FromSeconds([Math]::Max(1, $PollSeconds))
+        # A plain scriptblock: a closure would not see this script's own functions.
+        $timer.Add_Tick({ param($sender, $eventArgs) Update-BattleNetClientWait })
+        $timer.Start()
+        $result.Timer = $timer
+    } catch {
+        # No dispatcher at all (a console run): nothing would ever poll, so the wait is
+        # ended here rather than leaving a row that says it is waiting for ever.
+        $result.State = 'TimedOut'; $result.TimedOut = $true; $result.Error = $_.Exception.Message
+        $global:BattleNetInstallWait = $null
+        Write-Warn "The wait for the Battle.net setup could not be started: $($_.Exception.Message) Finish the install, then press Install Battle.net again."
+    }
+    return $result
 }
 
 function Start-BattleNetClient {
@@ -5803,14 +6152,19 @@ function Get-Bo4SetupSteps {
         Detail = 'Nothing to download or extract: this CodHQ setup utility is the tool, and it does every step below itself.'
         State = 'Done'; Buttons = @() })
     $installed = Test-BattleNetInstalled
+    $waiting = Test-BattleNetInstallWaiting
+    $battlenetDetail = if ($waiting) { 'Waiting for the Battle.net setup to finish. Battle.net is started here by itself as soon as it is installed, so there is nothing to press; this row turns Done then.' }
+        elseif ($installed) { 'Found on this PC.' }
+        else { 'Install Battle.net client, update it and log in. (Required) It is started here as soon as its setup has installed it.' }
     $steps.Add([pscustomobject]@{ Id = 'battlenet'; Number = 2; Title = 'Battle.net installed'
-        Detail = $(if ($installed) { 'Found on this PC.' } else { 'Install Battle.net client, update it and log in. (Required)' })
-        State = $(if ($installed) { 'Done' } else { 'To do' })
-        Buttons = $(if ($installed) { @() } else { @(@{ Label = 'Install Battle.net'; Action = 'getbnet' }) }) })
+        Detail = $battlenetDetail
+        State = $(if ($waiting) { 'Waiting' } elseif ($installed) { 'Done' } else { 'To do' })
+        Buttons = $(if ($waiting -or $installed) { @() } else { @(@{ Label = 'Install Battle.net'; Action = 'getbnet' }) }) })
     $session = $null
     if ($installed) { $session = Get-BattleNetSession }
     $signedIn = ($null -ne $session -and $session.SignedIn)
-    $sessionDetail = if (-not $installed) { 'Install Battle.net first.' }
+    $sessionDetail = if ($waiting) { 'Battle.net is being installed. Sign in there once it opens, then press Check again.' }
+        elseif (-not $installed) { 'Install Battle.net first.' }
         elseif ($signedIn) { 'Battle.net is running and signed in. You can close this window later: keeping Battle.net open until the download is done is the only requirement.' }
         elseif ($session.Running) { 'Battle.net is running but not signed in yet. Log in there, then press Check again. Keeping Battle.net open until it is done is the only requirement.' }
         else { 'Open Battle.net, update it and log in, then press Check again. Keeping Battle.net open until it is done is the only requirement.' }
@@ -5820,14 +6174,15 @@ function Get-Bo4SetupSteps {
         Buttons = $(if (-not $installed) { @() } elseif ($signedIn) { @(@{ Label = 'Open Battle.net'; Action = 'openbnet' }) } else { @(@{ Label = 'Open Battle.net'; Action = 'openbnet' }, @{ Label = 'Check again'; Action = 'checkbnet' }) }) })
     $folder = Get-CatalogGameFolder -Id $Game.Id
     $hasGame = [bool]($folder -and (Test-CatalogGameFolder -Game $Game -Folder $folder))
+    $downloading = Test-BattleNetGameWatching
     $steps.Add([pscustomobject]@{ Id = 'folder'; Number = 4; Title = 'Where the game goes'
         Detail = (Get-Bo4FolderDetail -Game $Game -Folder ([string]$folder))
         State = $(if ($folder) { 'Done' } else { 'To do' })
         Buttons = @(@{ Label = 'Choose folder'; Action = 'folder' }) })
     $steps.Add([pscustomobject]@{ Id = 'install'; Number = 5; Title = 'Start the install'
-        Detail = $(if ($hasGame) { 'The game is in the folder above.' } elseif (-not $folder) { 'Choose the folder first.' } elseif (-not $signedIn) { 'Battle.net must be running and signed in first.' } else { ('Battle.net downloads the game itself (its Agent/CDN) in ' + (Get-CatalogGameLocale -Game $Game) + '. You do not need to keep this window open, and the download can be paused and resumed in Battle.net.') })
-        State = $(if ($hasGame) { 'Done' } elseif (-not $folder -or -not $signedIn) { 'Waiting' } else { 'To do' })
-        Buttons = $(if (-not $hasGame -and $folder -and $signedIn) { @(@{ Label = 'Install Black Ops 4'; Action = 'install' }) } else { @() }) })
+        Detail = $(if ($hasGame) { 'The game is in the folder above.' } elseif ($downloading) { (Get-Bo4DownloadDetail) } elseif (-not $folder) { 'Choose the folder first.' } elseif (-not $signedIn) { 'Battle.net must be running and signed in first.' } else { ('Battle.net downloads the game itself (its Agent/CDN) in ' + (Get-CatalogGameLocale -Game $Game) + '. You do not need to keep this window open, and the download can be paused and resumed in Battle.net.') })
+        State = $(if ($hasGame) { 'Done' } elseif ($downloading -or -not $folder -or -not $signedIn) { 'Waiting' } else { 'To do' })
+        Buttons = $(if (-not $hasGame -and -not $downloading -and $folder -and $signedIn) { @(@{ Label = 'Install Black Ops 4'; Action = 'install' }) } else { @() }) })
     $client = @($Game.Clients) | Select-Object -First 1
     $clientInstalled = $false
     if ($folder -and $null -ne $client) { $clientInstalled = Test-GameClientInstalled -GameFolder $folder -ClientId $client.Id }
@@ -5844,6 +6199,8 @@ function Get-Bo4SetupSteps {
 function New-Bo4SetupWindow {
     param([Parameter(Mandatory)]$Game, [AllowEmptyCollection()][object[]]$Steps = @())
     $global:Bo4SetupChoice = ''
+    # Step id -> its text block, so the download watch can rewrite step 5 in place.
+    $global:Bo4SetupDetailBlocks = @{}
     $themeBrush = { param([string]$Key) Get-ThemeBrush $Key }
     $win = New-Object System.Windows.Window
     $win.Title = 'Set up ' + $Game.Name
@@ -5913,6 +6270,7 @@ function New-Bo4SetupWindow {
         $detail.Text = [string]$step.Detail; $detail.FontSize = 12; $detail.TextWrapping = 'Wrap'
         $detail.Margin = '0,4,0,0'; $detail.Foreground = & $themeBrush 'TextSecondary'
         $null = $inner.Children.Add($detail)
+        $global:Bo4SetupDetailBlocks[[string]$step.Id] = $detail
         $stepButtons = @($step.Buttons)
         if ($stepButtons.Count -gt 0) {
             $bar = New-Object System.Windows.Controls.StackPanel
@@ -6007,19 +6365,54 @@ function Show-Bo4SetupDialog {
         return ''
     }
     $win = New-Bo4SetupWindow -Game $Game -Steps $Steps
-    $null = $win.ShowDialog()
+    # The wait for Battle.net's setup refreshes this panel when it ends, so the window is
+    # published while it is on screen and no stale reference is left afterwards.
+    $global:Bo4SetupPanel = $win
+    try { $null = $win.ShowDialog() } finally { $global:Bo4SetupPanel = $null }
     return [string]$global:Bo4SetupChoice
+}
+
+# "Black Ops 4 is downloaded. Install Project BO4 now?" - the question step 6's button
+# answers, asked by itself once Battle.net has finished. Only when it makes sense: the game
+# really is in the folder and the client is not installed yet. A "no" changes nothing and
+# leaves step 6's button there, so it can be pressed whenever the player wants.
+function Request-Bo4ClientInstall {
+    param([Parameter(Mandatory)]$Game)
+    $client = @($Game.Clients) | Select-Object -First 1
+    if ($null -eq $client) { return $false }
+    $folder = Get-CatalogGameFolder -Id $Game.Id
+    if (-not $folder -or -not (Test-CatalogGameFolder -Game $Game -Folder $folder)) { return $false }
+    if (Test-GameClientInstalled -GameFolder $folder -ClientId $client.Id) { return $false }
+    $answer = Read-Host "$($Game.Name) is downloaded. Install $($client.Name) now? It keeps your BlackOps4.exe and LPC backed up and puts the build the client supports in place. [Y/n]"
+    if ($answer -match '^(n|no)$') {
+        Write-Info "$($client.Name) was not installed. Step 6 installs it whenever you want."
+        return $false
+    }
+    $null = Install-GameClient -GameId $Game.Id -ClientId $client.Id
+    return $true
 }
 
 # The guide, executed: show the panel, run the one step that was chosen, show it again.
 function Invoke-Bo4Setup {
     param([Parameter(Mandatory)]$Game)
     $client = @($Game.Clients) | Select-Object -First 1
+    # A leftover offer from an earlier run would ask about a download from another session.
+    $global:Bo4SetupOfferClient = $false
     while ($true) {
         $steps = @(Get-Bo4SetupSteps -Game $Game)
         $choice = Show-Bo4SetupDialog -Game $Game -Steps $steps
         if ([string]::IsNullOrWhiteSpace($choice)) { return }
-        if ($choice -eq 'getbnet') { Open-BattleNetDownload }
+        if ($choice -eq 'getbnet') { $null = Start-BattleNetClientInstall }
+        # A watch ends on its own and asks for this by closing the panel: there is usually
+        # nothing to run, only the panel shown again with what is true by then. When what
+        # ended is the game download, the client is offered here, in this loop - never inside
+        # the timer's tick, and never on a partial or handed-over download.
+        elseif ($choice -eq 'refresh') {
+            if ($global:Bo4SetupOfferClient) {
+                $global:Bo4SetupOfferClient = $false
+                $null = Request-Bo4ClientInstall -Game $Game
+            }
+        }
         elseif ($choice -eq 'openbnet') { Start-BattleNetClient }
         elseif ($choice -eq 'checkbnet') {
             $session = Get-BattleNetSession
@@ -6032,12 +6425,10 @@ function Invoke-Bo4Setup {
         elseif ($choice -eq 'install') {
             $folder = Get-CatalogGameFolder -Id $Game.Id
             if (-not $folder) { throw 'Choose the folder first.' }
-            $installed = Invoke-BattleNetInstall -Game $Game -GameFolder $folder
-            if ($installed.Complete -and $null -ne $client -and -not (Test-GameClientInstalled -GameFolder $folder -ClientId $client.Id)) {
-                if ((Read-Host "$($Game.Name) is downloaded. Install $($client.Name) now? It keeps your BlackOps4.exe and LPC backed up and puts the build the client supports in place. [Y/n]") -notmatch '^(n|no)$') {
-                    $null = Install-GameClient -GameId $Game.Id -ClientId $client.Id
-                }
-            }
+            # Returns as soon as Battle.net has the install: its download is followed by a
+            # timer, so this panel comes straight back with step 5 Waiting. When the
+            # download finishes the watch closes it and the loop asks about the client.
+            $null = Invoke-BattleNetInstall -Game $Game -GameFolder $folder
         }
         elseif ($choice -eq 'client') {
             $folder = Get-CatalogGameFolder -Id $Game.Id
@@ -8936,6 +9327,10 @@ $window.Add_Closing({
             Add-LogEntry -Text '[WARN] An operation is running. This window stays open until it finishes (Ctrl+C in a console, or End task in Task Manager, forces it).' -Color '#FFD700'
             return
         }
+        # The Battle.net install waits are timers: they must not tick into a window that
+        # is being torn down.
+        Stop-BattleNetClientWait
+        Stop-BattleNetGameWatch
         # The administrator worker is a short-lived copy of this window: saving from
         # it would overwrite the layout and last page the real window owns, and it
         # always sits on the Downgrade page.

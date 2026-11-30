@@ -25,15 +25,57 @@ step turns `Done` as soon as it is true.
 | Step | What it does | Its button |
 | --- | --- | --- |
 | 1. Get the tool | Nothing to download: this utility is the tool. | - |
-| 2. Battle.net installed | Finds `Battle.net.exe` in its usual folders and wherever Windows records it (the uninstall entry and Battle.net's own key), so an install on another drive counts. A leftover key without the executable does not. | **Install Battle.net** opens `https://download.battle.net/en-us/?platform=windows` |
+| 2. Battle.net installed | Finds `Battle.net.exe` in its usual folders and wherever Windows records it (the uninstall entry and Battle.net's own key), so an install on another drive counts. A leftover key without the executable does not. | **Install Battle.net** opens Battle.net's own installer (`https://downloader.battle.net/download/getInstallerForGame?os=win&gameProgram=BATTLENET_APP&version=Live`, which answers with `Battle.net-Setup.exe` itself), then watches for up to 15 minutes for that setup to put Battle.net on the PC and starts the `Battle.net.exe` it found, wherever it was installed. The watch is a timer, not a wait: the window keeps painting and taking clicks, the row reads `Waiting` with no button, and the panel refreshes itself when it ends |
 | 3. Battle.net updated and signed in | Asks Battle.net's Agent for the session. | **Open Battle.net**, **Check again** |
 | 4. Where the game goes | The folder Battle.net installs into, and the language Battle.net installs in (English (US) by default; the twelve languages Battle.net serves this game in can be picked). | **Choose folder**, language list |
-| 5. Start the install | Queues the game in Battle.net and follows the progress. | **Install Black Ops 4** |
-| 6. Project BO4 client | Shield's files, on top of the finished game. | **Install Project BO4 (Shield)** |
+| 5. Start the install | Queues the game in Battle.net and follows the progress: while it downloads, the row reads `Waiting` with the percentage in its text, and it turns `Done` by itself when Battle.net has finished, which is also when the client is offered. | **Install Black Ops 4** |
+| 6. Project BO4 client | Shield's files, on top of the finished game. Asked by itself once step 5 has finished downloading (the same question this button asks); a `no` leaves the button there. | **Install Project BO4 (Shield)** |
+
+While step 2 waits, `Set up Black Ops 4` stays usable: the row reads `Waiting` and has no
+Install button, so a second watch cannot be started. The log says when the watch began and,
+once a minute, that it is still going; the panel closes and shows itself again the moment
+Battle.net is found and its setup has closed, so the sign-in in step 3 is next. If nothing
+is installed within 15 minutes the watch ends with `Battle.net is not installed yet ...`,
+step 2 goes back to `To do`, and **Install Battle.net** picks it up straight away if it is
+there by then. Battle.net that is already open is never started a second time.
+
+The game download in step 5 is followed the same way, because it lasts hours: the watch is
+a `DispatcherTimer` whose tick only *starts* the next progress request and reads the one
+that has already answered (`Start-BattleNetProgressPoll` / `Complete-BattleNetProgressPoll`,
+built on `HttpWebRequest.BeginGetResponse`), so no tick waits for the Agent. The percentage
+is written straight into step 5's text as it moves, and the row has no button while it
+runs, so the same download cannot be queued twice. A tick that returns nothing is normal (the
+answer is still on its way): the watch keeps the request and looks again next time, and an
+Agent that never answers is aborted at that request's own deadline and counted as a failed
+poll. Five failed polls in a row, or `401`/`403`/`404` (Battle.net took the install over),
+end the watch with the install handed to Battle.net - the download itself keeps going
+there. When it finishes, or when the watch runs out (6 hours), the panel shows itself again
+with what is true by then: `Done` in step 5, or step 5 back at `To do` for a download that
+is still going. A finished download also sets `$global:Bo4SetupOfferClient`, and the panel's
+loop answers it: `Request-Bo4ClientInstall` asks "... is downloaded. Install Project BO4
+(Shield) now?" - the same question step 6's button asks, with the same backup of your
+`BlackOps4.exe` and `LPC` - and a `no` installs nothing and leaves the button there. The
+question is asked from the loop, never from the watch's tick, so a dialog can never open
+inside a timer callback. The activity log keeps a line every 10% and one every five
+minutes, so a download that is slow is visibly alive.
 
 **Battle.net not working?** in the panel runs the recovery the guide gives for its own
 tool: close Battle.net, delete the files in
 `C:\ProgramData\Battle.net\Agent\Agent.XXXX\Logs`, start Battle.net again.
+
+## The installer address
+
+**Install Battle.net** uses Battle.net's own download endpoint,
+`https://downloader.battle.net/download/getInstallerForGame?os=win&gameProgram=BATTLENET_APP&version=Live`
+(`Get-BattleNetInstallerUrl`). It answers with a `302` to the current live installer
+(`/download/installer/win/<version>/Battle.net-Setup.exe`, served as
+`application/x-msdos-program`), so the browser saves `Battle.net-Setup.exe` straight away
+instead of opening a page that starts the same download a moment later: one step fewer, and
+nothing to click through. Nothing in the address depends on a country, a language or an
+account, and `version=Live` is the channel Battle.net keeps current, so everyone gets the
+latest Battle.net; the setup asks for the language itself. The older page
+(`https://download.battle.net/en-us/?platform=windows`) still works and is what this
+address replaces.
 
 ## How the install works
 
@@ -52,8 +94,9 @@ third-party executable is shipped or run:
    `selected_locale: <locale>`, `selected_asset_locale: <locale>`, `shortcut: all`
    (`<locale>` is `enUS` until another language is picked in the panel).
 4. `POST /update/viper` - starts the download.
-5. `GET /install/viper` in a loop - `progress`, `playable`, `download_complete`, shown
-   on the utility's own progress bar and in the log.
+5. `GET /install/viper` every few seconds - `progress`, `playable`, `download_complete`,
+   shown in step 5's own text and in the log. The request is started and read on a later
+   tick (`HttpWebRequest.BeginGetResponse`), so a slow Agent never holds the window.
 
 Battle.net's Agent and CDN download the game. The utility never downloads a game file,
 and closing its window does not stop the install: pausing and resuming happen in
@@ -127,7 +170,9 @@ itself.
 `tests/bo4-battlenet.Tests.ps1` (alongside `tests/install.Tests.ps1` in
 `tests\Invoke-Tests.ps1`) runs the whole flow against a stand-in Agent on `127.0.0.1`:
 the exact bodies (`viper`, the picked language in all three fields, `monitor_pid`), the token from
-`/agent` and from `Agent.dat`/logs, the port from a listener and from a log, progress
-reaching the progress bar, Battle.net taking the install over, an Agent error code, an
-occupied folder, Battle.net missing, the card's greyed-out client, and the panel's step
-states. Nothing in the suite touches Battle.net or the registry.
+`/agent` and from `Agent.dat`/logs, the port from a listener and from a log, Battle.net
+taking the install over, an Agent error code, an occupied folder, Battle.net missing, the
+card's greyed-out client, and the panel's step states. Both watches are timed in the tests:
+the call that starts one returns in well under two seconds while its state is still
+`Waiting`/`Watching`, and a tick against an Agent that never answers still returns at once.
+Nothing in the suite touches Battle.net or the registry.

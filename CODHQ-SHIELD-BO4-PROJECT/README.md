@@ -44,6 +44,7 @@ this folder is the notebook.
 | [10-decisions.md](10-decisions.md) | Why the design is the way it is, and what was rejected |
 | [11-known-gaps-and-risks.md](11-known-gaps-and-risks.md) | What is unverified, and the real risks |
 | [12-state-log.md](12-state-log.md) | Chronological record of the work and its verification numbers |
+| [13-real-install-check.md](13-real-install-check.md) | The run to do on a BO4 machine: GUI update with Auto-update off, then on, content sync, what to record |
 
 ## Ground rules for whoever continues this
 

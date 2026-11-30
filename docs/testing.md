@@ -57,13 +57,16 @@ Order, from the least to the most involved:
 | 6 | MW2, MW3 campaign | IW4x, AlterWare | Spec Ops through AlterWare |
 | 7 | Advanced Warfare, Infinite Warfare, MWR | S1x, IW7-Mod, H1-Mod (CB) and H1-Mod (AuroraMod) | try both H1-Mod sources one after the other |
 | 8 | Black Ops III | CodHQ BOIII (our own build, updated from our own site; data in `%LOCALAPPDATA%\boiii`) | Install downloads our `codhq-boiii.zip`, checks its pinned SHA-256, verifies all 196 files against our `boiii.json` before writing, puts `boiii.exe` in the game folder and the `data` tree in `%LOCALAPPDATA%\boiii`, then reads the install back and checks the count and every SHA-1 again; Play starts it; **Check game exe** reports whether your `BlackOps3.exe` carries the PE checksum the client can load (0x6531394) and Steam's Verify restores the original; a missing or changed file must fail with a message naming it and asking for a re-download, never count as installed; an install made by an earlier version of this utility shows **Remove BOIII (CB Servers)** |
-| 9 | Black Ops 4 | Project BO4 (Shield) | With the game already installed: **Change folder** at a folder holding `BlackOps4.exe`, then Install Project BO4 (about 2.2 GB through Shield's launcher). Without it: **Set up Black Ops 4** must name what is missing (Battle.net, sign-in, folder), the install must queue `viper` with the language picked in the panel (`enUS` by default, one of the twelve Battle.net serves, always proper case) and show Battle.net's own progress, and the client step must stay **Waiting** until the game is on disk. Play Online and Play Offline open Shield's launcher with your name in `project-bo4.json`; press Play Client; **Repair** if the screen stays black; Remove puts your `BlackOps4.exe` and LPC back; Battle.net Scan and Repair clean |
+| 9 | Black Ops 4 | Project BO4 (Shield) | With the game already installed: **Change folder** at a folder holding `BlackOps4.exe`, then Install Project BO4 (about 2.2 GB through Shield's launcher). Without it: **Set up Black Ops 4** must name what is missing (Battle.net, sign-in, folder), the install must queue `viper` with the language picked in the panel (`enUS` by default, one of the twelve Battle.net serves, always proper case) and follow Battle.net's own progress in the step-5 row without freezing the window, and the client step must stay **Waiting** until the game is on disk. Play Online and Play Offline open Shield's launcher with your name in `project-bo4.json`; press Play Client; **Repair** if the screen stays black; Remove puts your `BlackOps4.exe` and LPC back; Battle.net Scan and Repair clean |
 | 10 | HorizonMW | HMW Launcher | Install opens the HMW Launcher: paste the MWR folder (on the clipboard), Verify game files; then **Play** on the card; Remove asks before deleting what the launcher added |
 
 **Black Ops 4 (Battle.net).** The card never looks in Steam: a folder holding
 `BlackOps4.exe` is the game, and a folder without it shows **Set up Black Ops 4** with
 Project BO4 greyed out (a client is never run into an empty folder). The panel is the
-install guide: Battle.net missing -> **Install Battle.net** (the official download page)
+install guide: Battle.net missing -> **Install Battle.net** (Battle.net's own installer
+address, which hands out `Battle.net-Setup.exe` directly instead of a download page, after
+which the utility watches for the setup without blocking the window and starts Battle.net
+itself once the setup has closed)
 and **Check again** once it is installed; installed but closed or signed out -> **Open
 Battle.net** and **Check again**; then **Choose folder**, **Install Black Ops 4**
 (product `viper`, the language picked in step 4, `enUS` by default, sent to Battle.net's Agent - Battle.net downloads the
@@ -72,9 +75,15 @@ game, so pausing and resuming happen there and this window can be closed), then
 when its tool fails: close Battle.net, delete the files in
 `C:\ProgramData\Battle.net\Agent\Agent.XXXX\Logs`, start it again. The protocol is
 covered by `tests\bo4-battlenet.Tests.ps1`: the panel window itself is built and its
-rows clicked in all three states (Battle.net missing, signed out, ready), and the
-protocol runs against a stand-in Agent on 127.0.0.1, so no Battle.net is needed to run
-the suite; `docs/bo4-battlenet-install.md` has the details.
+rows clicked in all three states (Battle.net missing, signed out, ready), the step-2 watch
+starts without blocking (it is a timer, timed in the test), cannot be started twice, waits
+for the setup to close, never opens a second Battle.net and ends cleanly on its timeout, the
+step-5 download watch starts without blocking, writes its percentage into that row, never
+waits inside a tick even against an Agent that does not answer, queues the game once, ends
+complete / handed over / timed out, offers the Project BO4 client by itself only after a
+finished download (yes installs it, no leaves step 6's button, nothing is asked when it is
+already installed or the game is not there yet), and the protocol runs against a stand-in Agent on
+127.0.0.1, so no Battle.net is needed to run the suite; `docs/bo4-battlenet-install.md` has the details.
 
 **Call of Duty (2003).** On a folder with an older copy of the game, Install 1.1 must
 leave the 1.1 files and nothing else behind (only the two executables are kept), 1.1X must

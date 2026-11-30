@@ -217,8 +217,16 @@ it. **Set up Black Ops 4** on the card is the install guide as a panel, one step
 time, and the utility does each step itself:
 
 1. **Get the tool** - nothing to download: this utility is the tool.
-2. **Battle.net installed** - checks for Battle.net; **Install Battle.net** opens the
-   official download page when it is missing.
+2. **Battle.net installed** - checks for Battle.net; **Install Battle.net** opens
+   Battle.net's own installer when it is missing: the address hands out
+   `Battle.net-Setup.exe` directly, so there is no download page to click through first,
+   and it is the same address for everyone (the setup asks which language to use). That
+   setup is watched in the background (a
+   timer, never a frozen window: the panel says `Waiting` and offers no button to press
+   twice, and the log keeps working), so the `Battle.net.exe` it finds - its usual
+   folders, or wherever Windows records it - is started by itself once the setup closes.
+   The panel then shows itself again with step 2 `Done`, so the sign-in in step 3 is the
+   next thing to do instead of a search in the Start menu.
 3. **Battle.net updated and signed in** - asks Battle.net's own Agent (the local service
    its Install button uses) whether the session is live; **Open Battle.net** when it is
    not, then **Check again**.
@@ -227,12 +235,18 @@ time, and the utility does each step itself:
    really serves Black Ops 4 in are offered). Every code is written the way Battle.net
    writes it, so the lowercase `enus` the guide warns about is never sent.
 5. **Start the install** - queues product `viper` in Battle.net for that folder and
-   language and shows the progress Battle.net reports. Battle.net downloads the game
-   itself (tens of GB): this window can be closed, and pausing or resuming happens in
-   Battle.net.
+   language and follows the progress Battle.net reports. That is a timer too, not a
+   frozen window: step 5 reads `Waiting` with the percentage in its text (and no button,
+   so it cannot be queued twice), the log keeps working, and the row turns `Done` by
+   itself when Battle.net has finished - then the panel asks whether Project BO4 goes in
+   now. Battle.net
+   downloads the game itself (tens of GB): this window can be closed, and pausing or
+   resuming happens in Battle.net.
 6. **Project BO4 client** - **Install Project BO4 (Shield)** backs up your
    `BlackOps4.exe` and `LPC` files, puts the build the client supports in place and
-   downloads Shield's client files (about 2.2 GB).
+   downloads Shield's client files (about 2.2 GB). Once Battle.net has finished the
+   download the panel asks the same question by itself instead of waiting to be pressed;
+   answering no leaves the button there for later.
 
 If you already have the game folder, **Change folder** and Install Project BO4 are all
 you need: a folder that already holds `BlackOps4.exe` never shows the setup panel, and

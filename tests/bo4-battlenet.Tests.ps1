@@ -132,6 +132,18 @@ while ($true) {
         param($Server)
         return [pscustomobject]@{ Base = $Server.Base; Port = 0; Token = 'test-token'; ProcessId = 0; Owned = $false; AgentPath = ''; LogDirectory = '' }
     }
+
+    # Runs the download watch the way its timer does (a tick every couple of seconds), in
+    # short steps, until it ends or the ticks run out.
+    function Wait-TestGameWatch {
+        param($Watch, [int]$Ticks = 100)
+        for ($tick = 0; $tick -lt $Ticks -and [string]$Watch.State -eq 'Watching'; $tick++) {
+            Update-BattleNetGameWatch
+            if ([string]$Watch.State -ne 'Watching') { break }
+            Start-Sleep -Milliseconds 50
+        }
+        return $Watch
+    }
 }
 
 AfterAll {
@@ -202,19 +214,28 @@ Describe 'Battle.net Agent details' {
 }
 
 Describe 'Queuing Black Ops 4 in Battle.net' {
+    # The download is followed by a DispatcherTimer; the type lives in WindowsBase.
+    BeforeAll { Add-Type -AssemblyName WindowsBase }
+
+    AfterEach { Stop-BattleNetGameWatch }
+
     It 'sends the install, the folder and the language, then follows the download' {
         $folder = Join-Path $TestDrive 'bo4-happy'
         $null = New-Item -ItemType Directory -Path $folder -Force
         $agent = Start-TestAgentServer -Progress @(0.35, 1.0)
         try {
-            Mock Start-Sleep { }
-            Mock Write-Progress { }
             Mock Set-BattleNetProductLocale { $true }
             Mock Test-BattleNetInstalled { $true }
             Mock Get-BattleNetAgent { New-TestAgent $agent }
             $result = Invoke-BattleNetInstall -Game (Get-CatalogGame -Id 'bo4') -GameFolder $folder
+            # The download is watched by a timer, one look at the Agent per tick.
+            $result.State | Should -Be 'Watching'
+            $null = Wait-TestGameWatch -Watch $result
+            $result.State | Should -Be 'Complete'
             $result.Complete | Should -BeTrue
             $result.Ok | Should -BeTrue
+            # The progress the Agent reported is the progress the watch holds.
+            $result.Percent | Should -Be 100
             $result.Locale | Should -Be 'enUS'
             $result.Folder | Should -Be $folder
 
@@ -238,8 +259,6 @@ Describe 'Queuing Black Ops 4 in Battle.net' {
             $final.selected_asset_locale | Should -Be 'enUS'
 
             @(Get-AgentRequests $agent 'POST' '/update/viper').Count | Should -Be 1
-            # The progress the Agent reports reached our own progress bar.
-            Should -Invoke Write-Progress -ParameterFilter { $PercentComplete -eq 35 }
             # enUS went into Battle.net's launch options too.
             Should -Invoke Set-BattleNetProductLocale -ParameterFilter { $Product -eq 'VIPR' -and $Locale -eq 'enUS' }
         } finally { Stop-TestAgentServer $agent }
@@ -250,12 +269,13 @@ Describe 'Queuing Black Ops 4 in Battle.net' {
         $null = New-Item -ItemType Directory -Path $folder -Force
         $agent = Start-TestAgentServer -HandOver
         try {
-            Mock Start-Sleep { }
-            Mock Write-Progress { }
             Mock Set-BattleNetProductLocale { $true }
             Mock Test-BattleNetInstalled { $true }
             Mock Get-BattleNetAgent { New-TestAgent $agent }
             $result = Invoke-BattleNetInstall -Game (Get-CatalogGame -Id 'bo4') -GameFolder $folder
+            $result.State | Should -Be 'Watching'
+            $null = Wait-TestGameWatch -Watch $result
+            $result.State | Should -Be 'HandedOver'
             $result.HandedOver | Should -BeTrue
             $result.Ok | Should -BeTrue
             $result.Complete | Should -BeFalse
@@ -267,8 +287,6 @@ Describe 'Queuing Black Ops 4 in Battle.net' {
         $null = New-Item -ItemType Directory -Path $folder -Force
         $agent = Start-TestAgentServer -QueueError 7
         try {
-            Mock Start-Sleep { }
-            Mock Write-Progress { }
             Mock Set-BattleNetProductLocale { $true }
             Mock Test-BattleNetInstalled { $true }
             Mock Get-BattleNetAgent { New-TestAgent $agent }
@@ -285,12 +303,12 @@ Describe 'Queuing Black Ops 4 in Battle.net' {
         { Invoke-BattleNetInstall -Game (Get-CatalogGame -Id 'bo4') -GameFolder $folder } | Should -Throw '*empty folder*'
     }
 
-    It 'points at the Battle.net download page when Battle.net is not installed' {
+    It 'points at Battle.net''s own installer when Battle.net is not installed' {
         $folder = Join-Path $TestDrive 'bo4-nobnet'
         $null = New-Item -ItemType Directory -Path $folder -Force
         Mock Test-BattleNetInstalled { $false }
         Mock Get-BattleNetAgent { throw 'the Agent must not be looked for when Battle.net is missing' }
-        { Invoke-BattleNetInstall -Game (Get-CatalogGame -Id 'bo4') -GameFolder $folder } | Should -Throw '*download.battle.net*'
+        { Invoke-BattleNetInstall -Game (Get-CatalogGame -Id 'bo4') -GameFolder $folder } | Should -Throw '*downloader.battle.net*'
     }
 
     It 'reads the session token from the Agent over loopback' {
@@ -355,7 +373,9 @@ Describe 'The Black Ops 4 card' {
         $game.BattleNet.Locale | Should -Be 'enUS'
         $game.BattleNet.RegistryProduct | Should -Be 'VIPR'
         $game.BattleNet.SetupLabel | Should -Be 'Set up Black Ops 4'
-        $game.BattleNet.GetUrl | Should -Match 'download\.battle\.net'
+        # Battle.net's own installer, not its download page: the address answers with
+        # Battle.net-Setup.exe itself.
+        $game.BattleNet.GetUrl | Should -BeExactly 'https://downloader.battle.net/download/getInstallerForGame?os=win&gameProgram=BATTLENET_APP&version=Live'
 
         $folder = Join-Path $TestDrive 'bo4-card'
         $null = New-Item -ItemType Directory -Path $folder -Force
@@ -598,6 +618,8 @@ Describe 'The Set up Black Ops 4 window' {
 }
 
 Describe 'The panel actions move the rows on' {
+    AfterEach { Stop-BattleNetGameWatch }
+
     It 'Check again turns the session row green against a live Agent' {
         $agent = Start-TestAgentServer
         try {
@@ -637,8 +659,6 @@ Describe 'The panel actions move the rows on' {
         $null = New-Item -ItemType Directory -Path $folder -Force
         $agent = Start-TestAgentServer -Progress @(0.4, 1.0)
         try {
-            Mock Start-Sleep { }
-            Mock Write-Progress { }
             Mock Set-BattleNetProductLocale { $true }
             Mock Test-BattleNetInstalled { $true }
             Mock Get-CatalogGameFolder { $folder }
@@ -647,6 +667,8 @@ Describe 'The panel actions move the rows on' {
             @(Get-Bo4SetupSteps -Game $game)[4].State | Should -Be 'To do'
 
             $result = Invoke-BattleNetInstall -Game $game -GameFolder $folder -AgentBase $agent.Base -Token 'test-token'
+            $result.State | Should -Be 'Watching'
+            $null = Wait-TestGameWatch -Watch $result
             $result.Complete | Should -BeTrue
             # Nothing writes the game but Battle.net itself: the row stays To do until
             # the game is really there, then it turns Done and the client row opens up.
@@ -667,6 +689,8 @@ Describe 'The panel actions move the rows on' {
 }
 
 Describe 'The Black Ops 4 language choice' {
+    AfterEach { Stop-BattleNetGameWatch }
+
     BeforeAll {
         Add-Type -AssemblyName PresentationFramework
         Add-Type -AssemblyName PresentationCore
@@ -755,12 +779,11 @@ Describe 'The Black Ops 4 language choice' {
         $game = Get-CatalogGame -Id 'bo4'
         try {
             $null = Save-CatalogGameLocale -Game $game -Locale 'frFR'
-            Mock Start-Sleep { }
-            Mock Write-Progress { }
             Mock Test-BattleNetInstalled { $true }
             Mock Get-CatalogGameFolder { $folder }
             Mock Set-BattleNetProductLocale { $true }
             $result = Invoke-BattleNetInstall -Game $game -GameFolder $folder -AgentBase $agent.Base -Token 'test-token'
+            $null = Wait-TestGameWatch -Watch $result
             $result.Complete | Should -BeTrue
             $result.Locale | Should -Be 'frFR'
             $final = @(Get-AgentRequests -Server $agent -Method 'POST' -Path '/install/viper')[-1]
@@ -799,5 +822,474 @@ Describe 'The Black Ops 4 language choice' {
             $window.Close()
             $null = Save-CatalogGameLocale -Game $game -Locale 'enUS'
         }
+    }
+}
+
+Describe 'Installing Battle.net from step 2' {
+    # Battle.net's own setup does the install: these tests stand in for its page, its
+    # process and the executable it leaves behind, and check that the utility starts what
+    # it finds without the player having to, and without ever blocking the window on the
+    # way. Each mock builds its own paths, because a function's own locals ($exe, $wait)
+    # shadow a test's variables.
+    BeforeAll {
+        # The wait polls through a DispatcherTimer; the type lives in WindowsBase.
+        Add-Type -AssemblyName WindowsBase
+    }
+
+    AfterEach {
+        Stop-BattleNetClientWait
+    }
+
+    It 'starts Battle.net from wherever the setup put it' {
+        $exe = Join-Path $TestDrive 'BattleNetAuto\Battle.net.exe'
+        $null = New-Item -ItemType Directory -Path (Split-Path -Parent $exe) -Force
+        [IO.File]::WriteAllText($exe, 'placeholder')
+        Mock Get-BattleNetExecutable { Join-Path $TestDrive 'BattleNetAuto\Battle.net.exe' }
+        Mock Get-Process { @() } -ParameterFilter { $Name -eq 'Battle.net' }
+        Mock Open-BattleNetDownload { }
+        Mock Start-Process { }
+        $result = Start-BattleNetClientInstall
+        $result.State | Should -Be 'Done'
+        $result.Installed | Should -BeTrue
+        $result.Started | Should -BeTrue
+        $result.Timer | Should -BeNullOrEmpty
+        Should -Invoke Start-Process -Times 1 -ParameterFilter { $FilePath -eq $exe }
+        Should -Invoke Open-BattleNetDownload -Times 0
+    }
+
+    It 'returns at once instead of blocking while it watches for Battle.net' {
+        Mock Get-BattleNetExecutable { '' }
+        Mock Open-BattleNetDownload { }
+        Mock Start-Process { }
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        $result = Start-BattleNetClientInstall -TimeoutSeconds 3
+        $watch.Stop()
+        # A blocking waiter would have watched for the client before returning (three
+        # seconds here, quarter of an hour in the app): the wait is a timer, so the call
+        # comes straight back and the window keeps painting.
+        $watch.Elapsed.TotalSeconds | Should -BeLessThan 2
+        $result.State | Should -Be 'Waiting'
+        $result.Started | Should -BeFalse
+        $result.Timer | Should -Not -BeNullOrEmpty
+        $result.Timer.IsEnabled | Should -BeTrue
+        Should -Invoke Open-BattleNetDownload -Times 1
+        Should -Invoke Start-Process -Times 0
+    }
+
+    It 'starts the client once the setup has closed and Battle.net is there' {
+        $exe = Join-Path $TestDrive 'BattleNetAuto2\Battle.net.exe'
+        Mock Open-BattleNetDownload { [IO.File]::WriteAllText((Join-Path $TestDrive 'BattleNetAuto2.installed'), 'installed') }
+        Mock Get-BattleNetExecutable {
+            if (Test-Path -LiteralPath (Join-Path $TestDrive 'BattleNetAuto2.installed')) { return (Join-Path $TestDrive 'BattleNetAuto2\Battle.net.exe') }
+            return ''
+        }
+        Mock Get-Process { @() } -ParameterFilter { $Name -eq 'Battle.net' }
+        Mock Start-Process { }
+        $wait = Start-BattleNetClientInstall
+        $wait.State | Should -Be 'Waiting'
+        Update-BattleNetClientWait
+        $wait.State | Should -Be 'Done'
+        $wait.Started | Should -BeTrue
+        Test-BattleNetInstallWaiting | Should -BeFalse
+        Should -Invoke Start-Process -Times 1 -ParameterFilter { $FilePath -eq $exe }
+        Update-BattleNetClientWait
+        Should -Invoke Start-Process -Times 1
+    }
+
+    It 'waits for the setup to close before it starts the client' {
+        $exe = Join-Path $TestDrive 'BattleNetAuto3\Battle.net.exe'
+        [IO.File]::WriteAllText((Join-Path $TestDrive 'BattleNetAuto3.setup'), 'running')
+        Mock Open-BattleNetDownload { [IO.File]::WriteAllText((Join-Path $TestDrive 'BattleNetAuto3.installed'), 'installed') }
+        Mock Get-BattleNetExecutable {
+            if (Test-Path -LiteralPath (Join-Path $TestDrive 'BattleNetAuto3.installed')) { return (Join-Path $TestDrive 'BattleNetAuto3\Battle.net.exe') }
+            return ''
+        }
+        Mock Get-BattleNetSetupProcess {
+            if (Test-Path -LiteralPath (Join-Path $TestDrive 'BattleNetAuto3.setup')) { return @([pscustomobject]@{ Id = 7 }) }
+            return @()
+        }
+        Mock Get-Process { @() } -ParameterFilter { $Name -eq 'Battle.net' }
+        Mock Start-Process { }
+        $wait = Start-BattleNetClientInstall
+        Update-BattleNetClientWait
+        $wait.State | Should -Be 'Waiting'
+        Should -Invoke Start-Process -Times 0
+        Remove-Item -LiteralPath (Join-Path $TestDrive 'BattleNetAuto3.setup') -Force
+        Update-BattleNetClientWait
+        $wait.State | Should -Be 'Done'
+        Should -Invoke Start-Process -Times 1 -ParameterFilter { $FilePath -eq $exe }
+    }
+
+    It 'cannot start a second wait while one is already running' {
+        Mock Get-BattleNetExecutable { '' }
+        Mock Open-BattleNetDownload { }
+        Mock Start-Process { }
+        $first = Start-BattleNetClientInstall
+        $second = Start-BattleNetClientInstall
+        Should -Invoke Open-BattleNetDownload -Times 1
+        $second.State | Should -Be 'Waiting'
+        [object]::ReferenceEquals($first, $second) | Should -BeTrue
+    }
+
+    It 'does not open a second Battle.net when it is already running' {
+        Mock Get-BattleNetExecutable { Join-Path $TestDrive 'BattleNetAuto4\Battle.net.exe' }
+        Mock Get-Process { @([pscustomobject]@{ Id = 4242; ProcessName = 'Battle.net' }) } -ParameterFilter { $Name -eq 'Battle.net' }
+        Mock Start-Process { }
+        $result = Start-BattleNetClientInstall
+        $result.Installed | Should -BeTrue
+        $result.Started | Should -BeTrue
+        Should -Invoke Start-Process -Times 0
+    }
+
+    It 'ends cleanly when the setup never installs Battle.net' {
+        Mock Get-BattleNetExecutable { '' }
+        Mock Open-BattleNetDownload { }
+        Mock Start-Process { }
+        $wait = Start-BattleNetClientInstall -TimeoutSeconds 0
+        Update-BattleNetClientWait
+        $wait.State | Should -Be 'TimedOut'
+        $wait.TimedOut | Should -BeTrue
+        $wait.Started | Should -BeFalse
+        Test-BattleNetInstallWaiting | Should -BeFalse
+        Should -Invoke Start-Process -Times 0
+    }
+
+    It 'shows step 2 as Waiting with no Install button while the wait runs' {
+        Mock Get-BattleNetExecutable { '' }
+        Mock Open-BattleNetDownload { }
+        Mock Test-BattleNetInstalled { $false }
+        Mock Get-CatalogGameFolder { $null }
+        $null = Start-BattleNetClientInstall
+        $steps = @(Get-Bo4SetupSteps -Game (Get-CatalogGame -Id 'bo4'))
+        $steps[1].State | Should -Be 'Waiting'
+        @($steps[1].Buttons).Count | Should -Be 0
+        $steps[1].Detail | Should -Match 'Waiting for the Battle.net setup'
+        $steps[2].State | Should -Be 'Waiting'
+        $steps[2].Detail | Should -Match 'being installed'
+    }
+
+    It 'asks the open panel to refresh when the wait ends, and does nothing without one' {
+        $global:Bo4SetupChoice = ''
+        $global:Bo4SetupPanel = [pscustomobject]@{ IsVisible = $false; Closed = $false }
+        $global:Bo4SetupPanel | Add-Member -MemberType ScriptMethod -Name Close -Value { $global:Bo4SetupPanel.Closed = $true }
+        try {
+            Update-Bo4SetupPanelAfterWait
+            $global:Bo4SetupChoice | Should -Be ''
+            $global:Bo4SetupPanel.Closed | Should -BeFalse
+            $global:Bo4SetupPanel.IsVisible = $true
+            Update-Bo4SetupPanelAfterWait
+            $global:Bo4SetupChoice | Should -Be 'refresh'
+            $global:Bo4SetupPanel.Closed | Should -BeTrue
+        } finally {
+            $global:Bo4SetupPanel = $null
+            $global:Bo4SetupChoice = ''
+        }
+    }
+}
+Describe 'Watching the Black Ops 4 download' {
+    # The game download lasts hours, so it is followed by a DispatcherTimer that only starts
+    # a request and reads the one that already answered: no tick waits for the Agent. These
+    # tests check that (a tick that blocked would freeze the window), the progress and text it
+    # reports, and that it ends in every case: complete, handed over, timed out.
+    BeforeAll {
+        Add-Type -AssemblyName WindowsBase
+        Add-Type -AssemblyName PresentationFramework
+        Add-Type -AssemblyName PresentationCore
+
+        function New-TestGameWatch {
+            return [pscustomobject]@{ Ok = $true; State = ''; Complete = $false; HandedOver = $false; Percent = 0; Playable = $false
+                Folder = ''; Locale = 'enUS'; Error = ''; Base = ''; Uid = ''; Token = ''; WatchMinutes = 360
+                StartedUtc = [DateTime]::UtcNow; Deadline = [DateTime]::UtcNow; Logged = -10; NextHeartbeatSeconds = 300; Failures = 0
+                Poll = $null; Timer = $null }
+        }
+
+        function Get-PanelTextBlocks {
+            param($Root)
+            $blocks = [System.Collections.Generic.List[object]]::new()
+            $queue = [System.Collections.Generic.Queue[object]]::new()
+            $queue.Enqueue($Root)
+            while ($queue.Count -gt 0) {
+                $node = $queue.Dequeue()
+                if ($null -eq $node) { continue }
+                if ($node -is [System.Windows.Controls.TextBlock]) { $blocks.Add($node) }
+                foreach ($name in @('Content', 'Child')) {
+                    $property = $node.PSObject.Properties[$name]
+                    if ($null -ne $property -and $property.Value -is [System.Windows.DependencyObject]) { $queue.Enqueue($property.Value) }
+                }
+                $children = $node.PSObject.Properties['Children']
+                if ($null -ne $children -and $null -ne $children.Value) {
+                    foreach ($child in @($children.Value)) { if ($child -is [System.Windows.DependencyObject]) { $queue.Enqueue($child) } }
+                }
+            }
+            return $blocks
+        }
+    }
+
+    AfterEach { Stop-BattleNetGameWatch }
+
+    It 'returns at once instead of blocking while it watches the download' {
+        $folder = Join-Path $TestDrive 'bo4-download-nowait'
+        $null = New-Item -ItemType Directory -Path $folder -Force
+        $agent = Start-TestAgentServer -Progress @(0.0)
+        try {
+            Mock Set-BattleNetProductLocale { $true }
+            Mock Test-BattleNetInstalled { $true }
+            Mock Get-BattleNetAgent { New-TestAgent $agent }
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            $result = Invoke-BattleNetInstall -Game (Get-CatalogGame -Id 'bo4') -GameFolder $folder
+            $clock.Stop()
+            # A blocking waiter would still be inside this call (hours, in the app): the watch
+            # is a timer, so the Install press comes straight back to the panel.
+            $clock.Elapsed.TotalSeconds | Should -BeLessThan 2
+            $result.State | Should -Be 'Watching'
+            $result.Complete | Should -BeFalse
+            $result.Timer | Should -Not -BeNullOrEmpty
+            $result.Timer.IsEnabled | Should -BeTrue
+            Test-BattleNetGameWatching | Should -BeTrue
+        } finally { Stop-TestAgentServer $agent }
+    }
+
+    It 'never waits inside a tick, even when the Agent does not answer' {
+        $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+        $listener.Start()
+        try {
+            $watch = New-TestGameWatch
+            $null = Start-BattleNetGameWatch -Watch $watch -Base ('http://127.0.0.1:' + $listener.LocalEndpoint.Port) -Uid 'viper'
+            $first = [Diagnostics.Stopwatch]::StartNew()
+            Update-BattleNetGameWatch
+            $first.Stop()
+            $second = [Diagnostics.Stopwatch]::StartNew()
+            Update-BattleNetGameWatch
+            $second.Stop()
+            # A blocking client (Invoke-RestMethod, its own timeout) would stall the window
+            # right here; this only starts the request, so both ticks come straight back.
+            $first.Elapsed.TotalSeconds | Should -BeLessThan 2
+            $second.Elapsed.TotalSeconds | Should -BeLessThan 2
+            $watch.State | Should -Be 'Watching'
+            $watch.Poll | Should -Not -BeNullOrEmpty
+        } finally { $listener.Stop() }
+    }
+
+    It 'shows the progress in step 5 as it moves, without rebuilding the panel' {
+        Mock Test-BattleNetInstalled { $true }
+        Mock Get-BattleNetSession { [pscustomobject]@{ Installed = $true; SignedIn = $true; Running = $true; Error = '' } }
+        Mock Get-CatalogGameFolder { 'C:\BO4-download-test' }
+        Mock Test-CatalogGameFolder { Test-Path -LiteralPath (Join-Path $TestDrive 'bo4-download-finished') }
+        Mock Test-GameClientInstalled { $false }
+        Mock Start-BattleNetProgressPoll { [pscustomobject]@{ Request = $null; Async = $null; Call = $null; Deadline = [DateTime]::UtcNow.AddSeconds(20) } }
+        $global:TestPollAnswers = [System.Collections.Generic.Queue[object]]::new()
+        Mock Complete-BattleNetProgressPoll { $global:TestPollAnswers.Dequeue() }
+        $game = Get-CatalogGame -Id 'bo4'
+        $window = New-Bo4SetupWindow -Game $game -Steps @(Get-Bo4SetupSteps -Game $game)
+        try {
+            $watch = New-TestGameWatch
+            $null = Start-BattleNetGameWatch -Watch $watch -Base 'http://127.0.0.1:1' -Uid 'viper'
+
+            $global:TestPollAnswers.Enqueue([pscustomobject]@{ Ok = $true; Status = 200; Data = [pscustomobject]@{ progress = 0.42; playable = $true; download_complete = $false }; Error = '' })
+            Update-BattleNetGameWatch
+            $watch.Percent | Should -Be 42
+            $progressText = @(Get-PanelTextBlocks -Root $window | Where-Object { [string]$_.Text -like 'Battle.net is downloading the game: 42% (playable)*' })
+            $progressText.Count | Should -Be 1
+
+            # While it downloads, step 5 is Waiting and has no button, so it cannot be queued twice.
+            $steps = @(Get-Bo4SetupSteps -Game $game)
+            $steps[4].State | Should -Be 'Waiting'
+            @($steps[4].Buttons).Count | Should -Be 0
+            $steps[4].Detail | Should -Match '42%'
+
+            # The last answer ends the watch, and the panel built now shows the game as there.
+            $global:TestPollAnswers.Enqueue([pscustomobject]@{ Ok = $true; Status = 200; Data = [pscustomobject]@{ progress = 1.0; playable = $true; download_complete = $true }; Error = '' })
+            Update-BattleNetGameWatch
+            $watch.State | Should -Be 'Complete'
+            $watch.Complete | Should -BeTrue
+            Test-BattleNetGameWatching | Should -BeFalse
+            $watch.Timer | Should -BeNullOrEmpty
+
+            [IO.File]::WriteAllText((Join-Path $TestDrive 'bo4-download-finished'), 'installed')
+            $after = @(Get-Bo4SetupSteps -Game $game)
+            $after[4].State | Should -Be 'Done'
+            @($after[4].Buttons).Count | Should -Be 0
+        } finally {
+            $window.Close()
+            $global:TestPollAnswers = $null
+        }
+    }
+
+    It 'hands the install over after five failed polls instead of watching for ever' {
+        Mock Start-BattleNetProgressPoll { [pscustomobject]@{ Request = $null; Async = $null; Call = $null; Deadline = [DateTime]::UtcNow.AddSeconds(20) } }
+        Mock Complete-BattleNetProgressPoll { [pscustomobject]@{ Ok = $false; Status = 0; Data = $null; Error = 'connection refused' } }
+        $watch = New-TestGameWatch
+        $null = Start-BattleNetGameWatch -Watch $watch -Base 'http://127.0.0.1:1' -Uid 'viper'
+        for ($tick = 0; $tick -lt 4; $tick++) { Update-BattleNetGameWatch }
+        $watch.State | Should -Be 'Watching'
+        $watch.Failures | Should -Be 4
+        Update-BattleNetGameWatch
+        $watch.State | Should -Be 'HandedOver'
+        $watch.HandedOver | Should -BeTrue
+        $watch.Error | Should -Match 'connection refused'
+        Test-BattleNetGameWatching | Should -BeFalse
+    }
+
+    It 'ends cleanly when the watch runs out, leaving step 5 back at To do' {
+        Mock Test-BattleNetInstalled { $true }
+        Mock Get-BattleNetSession { [pscustomobject]@{ Installed = $true; SignedIn = $true; Running = $true; Error = '' } }
+        Mock Get-CatalogGameFolder { 'C:\BO4-download-test' }
+        Mock Test-CatalogGameFolder { $false }
+        Mock Test-GameClientInstalled { $false }
+        $game = Get-CatalogGame -Id 'bo4'
+        $watch = New-TestGameWatch
+        $null = Start-BattleNetGameWatch -Watch $watch -Base 'http://127.0.0.1:1' -Uid 'viper'
+        $watch.Deadline = [DateTime]::UtcNow.AddSeconds(-1)
+        Update-BattleNetGameWatch
+        $watch.State | Should -Be 'TimedOut'
+        $watch.HandedOver | Should -BeTrue
+        $watch.Timer | Should -BeNullOrEmpty
+        Test-BattleNetGameWatching | Should -BeFalse
+        $steps = @(Get-Bo4SetupSteps -Game $game)
+        $steps[4].State | Should -Be 'To do'
+        @($steps[4].Buttons).Count | Should -Be 1
+        @($steps[4].Buttons)[0].Label | Should -Be 'Install Black Ops 4'
+    }
+
+    It 'queues the game only once when Install is pressed twice' {
+        $folder = Join-Path $TestDrive 'bo4-download-twice'
+        $null = New-Item -ItemType Directory -Path $folder -Force
+        $agent = Start-TestAgentServer -Progress @(0.0)
+        try {
+            Mock Set-BattleNetProductLocale { $true }
+            Mock Test-BattleNetInstalled { $true }
+            Mock Get-BattleNetAgent { New-TestAgent $agent }
+            $first = Invoke-BattleNetInstall -Game (Get-CatalogGame -Id 'bo4') -GameFolder $folder
+            $second = Invoke-BattleNetInstall -Game (Get-CatalogGame -Id 'bo4') -GameFolder $folder
+            [object]::ReferenceEquals($first, $second) | Should -BeTrue
+            @(Get-AgentRequests $agent 'POST' '/install').Count | Should -Be 1
+            @(Get-AgentRequests $agent 'POST' '/update/viper').Count | Should -Be 1
+        } finally { Stop-TestAgentServer $agent }
+    }
+}
+Describe 'Offering the Project BO4 client after the download' {
+    # The offer is the question step 6's button asks, asked by itself once Battle.net has
+    # finished. The watch only sets a flag; the question itself runs in the panel's own loop,
+    # so it never opens inside the timer's tick (which must return at once).
+    BeforeAll {
+        Add-Type -AssemblyName WindowsBase
+
+        function New-OfferTestWatch {
+            return [pscustomobject]@{ Ok = $true; State = ''; Complete = $false; HandedOver = $false; Percent = 0; Playable = $false
+                Folder = ''; Locale = 'enUS'; Error = ''; Base = ''; Uid = ''; Token = ''; WatchMinutes = 360
+                StartedUtc = [DateTime]::UtcNow; Deadline = [DateTime]::UtcNow; Logged = -10; NextHeartbeatSeconds = 300; Failures = 0
+                Poll = $null; Timer = $null }
+        }
+    }
+
+    AfterEach {
+        Stop-BattleNetGameWatch
+        $global:Bo4SetupOfferClient = $false
+        $global:TestOfferPolls = $null
+        $global:TestPanelChoices = $null
+    }
+
+    It 'asks whether the client goes in now, and installs it when the answer is yes' {
+        $folder = Join-Path $TestDrive 'bo4-offer-yes'
+        $null = New-Item -ItemType Directory -Path $folder -Force
+        [IO.File]::WriteAllText((Join-Path $folder 'BlackOps4.exe'), 'placeholder')
+        Mock Get-CatalogGameFolder { $folder }
+        Mock Test-GameClientInstalled { $false }
+        Mock Read-Host { '' }
+        Mock Install-GameClient { }
+        Request-Bo4ClientInstall -Game (Get-CatalogGame -Id 'bo4') | Should -BeTrue
+        Should -Invoke Read-Host -Times 1 -Exactly -ParameterFilter { $Prompt -like '*is downloaded. Install Project BO4 (Shield) now?*' }
+        Should -Invoke Install-GameClient -Times 1 -Exactly -ParameterFilter { $GameId -eq 'bo4' -and $ClientId -eq 'shield' }
+    }
+
+    It 'installs nothing when the answer is no, leaving step 6 there to press' {
+        $folder = Join-Path $TestDrive 'bo4-offer-no'
+        $null = New-Item -ItemType Directory -Path $folder -Force
+        [IO.File]::WriteAllText((Join-Path $folder 'BlackOps4.exe'), 'placeholder')
+        Mock Get-CatalogGameFolder { $folder }
+        Mock Test-GameClientInstalled { $false }
+        Mock Read-Host { 'n' }
+        Mock Install-GameClient { }
+        Request-Bo4ClientInstall -Game (Get-CatalogGame -Id 'bo4') | Should -BeFalse
+        Should -Invoke Read-Host -Times 1 -Exactly
+        Should -Invoke Install-GameClient -Times 0
+    }
+
+    It 'asks nothing when the client is already there' {
+        $folder = Join-Path $TestDrive 'bo4-offer-installed'
+        $null = New-Item -ItemType Directory -Path $folder -Force
+        [IO.File]::WriteAllText((Join-Path $folder 'BlackOps4.exe'), 'placeholder')
+        Mock Get-CatalogGameFolder { $folder }
+        Mock Test-GameClientInstalled { $true }
+        Mock Read-Host { '' }
+        Mock Install-GameClient { }
+        Request-Bo4ClientInstall -Game (Get-CatalogGame -Id 'bo4') | Should -BeFalse
+        Should -Invoke Read-Host -Times 0
+        Should -Invoke Install-GameClient -Times 0
+    }
+
+    It 'asks nothing when the download did not put the game in the folder' {
+        $folder = Join-Path $TestDrive 'bo4-offer-no-game'
+        $null = New-Item -ItemType Directory -Path $folder -Force
+        Mock Get-CatalogGameFolder { $folder }
+        Mock Read-Host { '' }
+        Mock Install-GameClient { }
+        Request-Bo4ClientInstall -Game (Get-CatalogGame -Id 'bo4') | Should -BeFalse
+        Should -Invoke Read-Host -Times 0
+        Should -Invoke Install-GameClient -Times 0
+    }
+
+    It 'the watch sets the offer when the download finished, not when it was handed over' {
+        Mock Start-BattleNetProgressPoll { [pscustomobject]@{ Request = $null; Async = $null; Call = $null; Deadline = [DateTime]::UtcNow.AddSeconds(20) } }
+        $global:TestOfferPolls = [System.Collections.Generic.Queue[object]]::new()
+        Mock Complete-BattleNetProgressPoll { $global:TestOfferPolls.Dequeue() }
+
+        # Battle.net took the install over: the download continues there, so nothing is
+        # offered here (the game is not on disk yet).
+        $handed = New-OfferTestWatch
+        $null = Start-BattleNetGameWatch -Watch $handed -Base 'http://127.0.0.1:1' -Uid 'viper'
+        $global:TestOfferPolls.Enqueue([pscustomobject]@{ Ok = $false; Status = 403; Data = $null; Error = 'taken over' })
+        Update-BattleNetGameWatch
+        $handed.State | Should -Be 'HandedOver'
+        $global:Bo4SetupOfferClient | Should -BeFalse
+
+        # A finished download offers the client.
+        $finished = New-OfferTestWatch
+        $null = Start-BattleNetGameWatch -Watch $finished -Base 'http://127.0.0.1:1' -Uid 'viper'
+        $global:TestOfferPolls.Enqueue([pscustomobject]@{ Ok = $true; Status = 200; Data = [pscustomobject]@{ progress = 1.0; playable = $true; download_complete = $true }; Error = '' })
+        Update-BattleNetGameWatch
+        $finished.State | Should -Be 'Complete'
+        $global:Bo4SetupOfferClient | Should -BeTrue
+    }
+
+    It 'asks from the panel loop after the watch asked for a refresh, not inside the tick' {
+        $folder = Join-Path $TestDrive 'bo4-offer-loop'
+        $null = New-Item -ItemType Directory -Path $folder -Force
+        [IO.File]::WriteAllText((Join-Path $folder 'BlackOps4.exe'), 'placeholder')
+        Mock Get-CatalogGameFolder { $folder }
+        Mock Test-BattleNetInstalled { $true }
+        Mock Get-BattleNetSession { [pscustomobject]@{ Installed = $true; SignedIn = $true; Running = $true; Error = '' } }
+        Mock Test-GameClientInstalled { $false }
+        Mock Read-Host { '' }
+        Mock Install-GameClient { }
+        $global:TestPanelChoices = [System.Collections.Generic.Queue[string]]::new()
+        $global:TestPanelChoices.Enqueue('refresh')
+        $global:TestPanelChoices.Enqueue('')
+        Mock Show-Bo4SetupDialog {
+            if ($global:TestPanelChoices.Count -gt 0) {
+                $next = $global:TestPanelChoices.Dequeue()
+                # What the watch does when Battle.net finishes: it sets the offer and closes
+                # the panel, and that close is what this 'refresh' choice stands for.
+                if ($next -eq 'refresh') { $global:Bo4SetupOfferClient = $true }
+                return $next
+            }
+            return ''
+        }
+        Invoke-Bo4Setup -Game (Get-CatalogGame -Id 'bo4')
+        Should -Invoke Show-Bo4SetupDialog -Times 2 -Exactly
+        Should -Invoke Read-Host -Times 1 -Exactly -ParameterFilter { $Prompt -like '*is downloaded. Install Project BO4 (Shield) now?*' }
+        Should -Invoke Install-GameClient -Times 1 -Exactly
+        # The offer is one-shot: the flag is spent by the question.
+        $global:Bo4SetupOfferClient | Should -BeFalse
     }
 }
