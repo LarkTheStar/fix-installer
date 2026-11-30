@@ -5611,6 +5611,36 @@ function Get-BattleNetInstallSize {
     return 0
 }
 
+# A folder path as Windows compares it: the separators, a trailing slash and the case do
+# not decide whether two folders are the same one.
+function Get-ComparableFolder {
+    param([string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path)) { return '' }
+    try { return [IO.Path]::GetFullPath($Path).TrimEnd('\', '/') } catch { return $Path.TrimEnd('\', '/') }
+}
+
+# What Battle.net itself says about the product: where its record has the game, whether that
+# install is finished, and how far its update got. A product it has never installed comes
+# back with no install_dir. Best effort: an Agent that does not answer is not an error here.
+function Get-BattleNetProductState {
+    param([Parameter(Mandatory)][string]$Base, [Parameter(Mandatory)][string]$Uid, [string]$Token = '', [int]$TimeoutSeconds = 10)
+    $state = [pscustomobject]@{ Ok = $false; Status = 0; Installed = $false; DownloadComplete = $false; Playable = $false
+        InstallDir = ''; LocalVersion = ''; UpdateProgress = 0.0; Error = '' }
+    $call = Invoke-BattleNetAgentCall -Base $Base -Path ('/game/' + $Uid) -Token $Token -TimeoutSeconds $TimeoutSeconds
+    $state.Status = [int]$call.Status
+    if (-not $call.Ok) { $state.Error = [string]$call.Error; return $state }
+    $state.Ok = $true
+    $data = $call.Data
+    if ($null -eq $data) { return $state }
+    if ($null -ne $data.PSObject.Properties['installed']) { $state.Installed = [bool]$data.installed }
+    if ($null -ne $data.PSObject.Properties['download_complete']) { $state.DownloadComplete = [bool]$data.download_complete }
+    if ($null -ne $data.PSObject.Properties['playable']) { $state.Playable = [bool]$data.playable }
+    if ($null -ne $data.PSObject.Properties['install_dir']) { $state.InstallDir = [string]$data.install_dir }
+    if ($null -ne $data.PSObject.Properties['local_version']) { $state.LocalVersion = [string]$data.local_version }
+    if ($null -ne $data.PSObject.Properties['update_progress']) { $state.UpdateProgress = [double]$data.update_progress }
+    return $state
+}
+
 function Get-FreeSpaceBytes {
     param([Parameter(Mandatory)][string]$Folder)
     try {
@@ -5905,6 +5935,26 @@ function Invoke-BattleNetInstall {
     if ($null -ne $session.Data -and $null -ne $session.Data.PSObject.Properties['region']) {
         $candidate = ([string]$session.Data.region).ToLowerInvariant()
         if ($candidate -in @('us', 'eu', 'kr', 'tw', 'cn')) { $region = $candidate }
+    }
+    # Battle.net's own record of an earlier attempt. A folder it still points at, with files
+    # in it and no finished install, is what makes the client show Update and ignore a new
+    # /install, so the download sat at 0%. Only Battle.net can clear that record (its
+    # Uninstall), so this refuses with that one action instead of queueing into a dead end.
+    $product = Get-BattleNetProductState -Base $agent.Base -Uid $uid -Token $agent.Token
+    if ($product.Ok -and $product.InstallDir) {
+        $recorded = Get-ComparableFolder $product.InstallDir
+        if ($recorded -and $recorded -ne $folder) {
+            if ($product.Installed -and (Test-CatalogGameFolder -Game $Game -Folder $recorded)) {
+                throw "Battle.net already has $($Game.Name) installed in $recorded. Use that folder (Change folder) instead of installing a second copy. Nothing was changed."
+            }
+            $leftovers = @()
+            if (Test-Path -LiteralPath $recorded -PathType Container) {
+                $leftovers = @(Get-ChildItem -LiteralPath $recorded -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '.codhq-*' })
+            }
+            if ($leftovers.Count -gt 0) {
+                throw "Battle.net already has a half-finished $($Game.Name) install in $recorded (Battle.net shows it as Update), so a new install cannot start. Open Battle.net, right-click $($Game.Name), choose Uninstall, then press Install Black Ops 4 again. Nothing was changed."
+            }
+        }
     }
     $size = Get-BattleNetInstallSize -Base $agent.Base -Uid $uid -Token $agent.Token
     if ($size -gt 0) {

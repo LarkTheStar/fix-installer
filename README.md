@@ -246,7 +246,12 @@ time, and the utility does each step itself:
    itself when Battle.net has finished - then the panel asks whether Project BO4 goes in
    now. Battle.net
    downloads the game itself (tens of GB): this window can be closed, and pausing or
-   resuming happens in Battle.net.
+   resuming happens in Battle.net. Before anything is queued it asks Battle.net where its
+   own record has the game (`GET /game/viper`): a stopped attempt that still has files
+   there is what makes the client show Update and ignore a new install, so that is refused
+   with the one action that clears it (Uninstall for the game in Battle.net) instead of
+   sitting at 0%, and a game Battle.net already has installed elsewhere is pointed at
+   (**Change folder**) instead of a second copy.
 6. **Project BO4 client** - **Install Project BO4 (Shield)** backs up your
    `BlackOps4.exe` and `LPC` files, puts the build the client supports in place and
    downloads Shield's client files (about 2.2 GB). Once Battle.net has finished the

@@ -19,7 +19,9 @@ BeforeAll {
             [switch]$DenySession,
             [string]$QueueError = '',
             [double[]]$Progress = @(1.0),
-            [switch]$HandOver
+            [switch]$HandOver,
+            [string]$GameInstallDir = '',
+            [switch]$GameInstalled
         )
         $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
         $listener.Start()
@@ -29,7 +31,7 @@ BeforeAll {
         })
         $shell = [powershell]::Create()
         $serverScript = @'
-param($listener, $token, $denySession, $queueError, $progress, $handOver, $state)
+param($listener, $token, $denySession, $queueError, $progress, $handOver, $state, $gameInstallDir, $gameInstalled)
 
 function Send-AgentJson($stream, $status, $json) {
     $body = [Text.Encoding]::UTF8.GetBytes($json)
@@ -93,6 +95,13 @@ while ($true) {
         }
         if ($path -eq '/install/viper' -and $method -eq 'POST') { Send-AgentJson $stream '200 OK' '{"result":"ok"}'; continue }
         if ($path -eq '/update/viper' -and $method -eq 'POST') { Send-AgentJson $stream '200 OK' '{"result":"ok"}'; continue }
+        # Where Battle.net's own record has the game, and whether that install is finished.
+        if ($path -eq '/game/viper' -and $method -eq 'GET') {
+            $payload = [ordered]@{ product = 'viper'; install_dir = [string]$gameInstallDir; installed = [bool]$gameInstalled
+                download_complete = $false; playable = $false; update_progress = 0.0; local_version = '' } | ConvertTo-Json -Compress
+            Send-AgentJson $stream '200 OK' $payload
+            continue
+        }
         if ($path -eq '/install/viper' -and $method -eq 'GET') {
             if ($handOver) { Send-AgentJson $stream '403 Forbidden' '{"error":4}'; continue }
             $index = [Math]::Min($state.Step, $progress.Count - 1)
@@ -107,7 +116,7 @@ while ($true) {
     } catch { } finally { $client.Close() }
 }
 '@
-        [void]$shell.AddScript($serverScript).AddArgument($listener).AddArgument($Token).AddArgument([bool]$DenySession).AddArgument($QueueError).AddArgument([double[]]$Progress).AddArgument([bool]$HandOver).AddArgument($state)
+        [void]$shell.AddScript($serverScript).AddArgument($listener).AddArgument($Token).AddArgument([bool]$DenySession).AddArgument($QueueError).AddArgument([double[]]$Progress).AddArgument([bool]$HandOver).AddArgument($state).AddArgument([string]$GameInstallDir).AddArgument([bool]$GameInstalled)
         $handle = $shell.BeginInvoke()
         [pscustomobject]@{ Base = ('http://127.0.0.1:' + $listener.LocalEndpoint.Port); Listener = $listener; Shell = $shell; Handle = $handle; State = $state }
     }
@@ -295,6 +304,65 @@ Describe 'Queuing Black Ops 4 in Battle.net' {
         } finally { Stop-TestAgentServer $agent }
     }
 
+    It 'refuses to queue over a half-finished install Battle.net still points at' {
+        $folder = Join-Path $TestDrive 'bo4-partial-chosen'
+        $null = New-Item -ItemType Directory -Path $folder -Force
+        $previous = Join-Path $TestDrive 'bo4-partial-old'
+        $null = New-Item -ItemType Directory -Path (Join-Path $previous 'Data') -Force
+        Set-Content -LiteralPath (Join-Path $previous '.patch.result') -Value '5011'
+        $agent = Start-TestAgentServer -GameInstallDir $previous
+        try {
+            Mock Set-BattleNetProductLocale { $true }
+            Mock Test-BattleNetInstalled { $true }
+            Mock Get-BattleNetAgent { New-TestAgent $agent }
+            Mock Start-BattleNetGameWatch { throw 'a refused install must not be watched' }
+            $message = ''
+            try { $null = Invoke-BattleNetInstall -Game (Get-CatalogGame -Id 'bo4') -GameFolder $folder } catch { $message = $_.Exception.Message }
+            $message | Should -Match 'half-finished'
+            $message | Should -Match 'Uninstall'
+            $message | Should -Match ([regex]::Escape($previous))
+            $message | Should -Match 'Nothing was changed'
+            @(Get-AgentRequests $agent 'POST' '/install').Count | Should -Be 0
+            @(Get-AgentRequests $agent 'POST' '/update/viper').Count | Should -Be 0
+        } finally { Stop-TestAgentServer $agent }
+    }
+
+    It 'points at the folder Battle.net already has the game in' {
+        $folder = Join-Path $TestDrive 'bo4-elsewhere-chosen'
+        $null = New-Item -ItemType Directory -Path $folder -Force
+        $previous = Join-Path $TestDrive 'bo4-elsewhere'
+        $null = New-Item -ItemType Directory -Path $previous -Force
+        [IO.File]::WriteAllText((Join-Path $previous 'BlackOps4.exe'), 'placeholder')
+        $agent = Start-TestAgentServer -GameInstallDir $previous -GameInstalled
+        try {
+            Mock Set-BattleNetProductLocale { $true }
+            Mock Test-BattleNetInstalled { $true }
+            Mock Get-BattleNetAgent { New-TestAgent $agent }
+            $message = ''
+            try { $null = Invoke-BattleNetInstall -Game (Get-CatalogGame -Id 'bo4') -GameFolder $folder } catch { $message = $_.Exception.Message }
+            $message | Should -Match 'already has'
+            $message | Should -Match 'Change folder'
+            $message | Should -Match ([regex]::Escape($previous))
+            @(Get-AgentRequests $agent 'POST' '/install').Count | Should -Be 0
+        } finally { Stop-TestAgentServer $agent }
+    }
+
+    It 'queues when the folder Battle.net remembers is gone' {
+        $folder = Join-Path $TestDrive 'bo4-record-gone-chosen'
+        $null = New-Item -ItemType Directory -Path $folder -Force
+        $agent = Start-TestAgentServer -GameInstallDir (Join-Path $TestDrive 'bo4-record-gone') -Progress @(1.0)
+        try {
+            Mock Set-BattleNetProductLocale { $true }
+            Mock Test-BattleNetInstalled { $true }
+            Mock Get-BattleNetAgent { New-TestAgent $agent }
+            $result = Invoke-BattleNetInstall -Game (Get-CatalogGame -Id 'bo4') -GameFolder $folder
+            $result.State | Should -Be 'Watching'
+            $null = Wait-TestGameWatch -Watch $result
+            $result.State | Should -Be 'Complete'
+            @(Get-AgentRequests $agent 'POST' '/install').Count | Should -Be 1
+        } finally { Stop-TestAgentServer $agent }
+    }
+
     It 'refuses a folder that already holds something' {
         $folder = Join-Path $TestDrive 'bo4-occupied'
         $null = New-Item -ItemType Directory -Path $folder -Force
@@ -355,6 +423,9 @@ Describe 'Finding Battle.net' {
     }
 
     It 'does not count the key Battle.net leaves behind as an install' {
+        # No real uninstall entry either: the machine running the tests may have Battle.net.
+        Mock Get-ItemProperty { throw 'no uninstall entry' } `
+            -ParameterFilter { $LiteralPath -like '*CurrentVersion\Uninstall\Battle.net' }
         Mock Get-ItemProperty { [pscustomobject]@{ InstallPath = (Join-Path $TestDrive 'removed') } } `
             -ParameterFilter { $LiteralPath -like '*Blizzard Entertainment\Battle.net' }
         (Get-BattleNetRegisteredExecutable) | Should -BeExactly ''

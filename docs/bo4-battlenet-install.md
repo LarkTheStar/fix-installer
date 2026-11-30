@@ -28,7 +28,7 @@ step turns `Done` as soon as it is true.
 | 2. Battle.net installed | Finds `Battle.net.exe` in its usual folders and wherever Windows records it (the uninstall entry and Battle.net's own key), so an install on another drive counts. A leftover key without the executable does not. | **Install Battle.net** downloads Battle.net's own setup (`https://downloader.battle.net/download/getInstallerForGame?os=win&gameProgram=BATTLENET_APP&version=Live`, which answers with `Battle.net-Setup.exe` itself, about 4.7 MB) and runs it - a browser only saves that file, it never runs it, which left the panel waiting on a file nobody had started. Only a file with a valid Blizzard signature is run; a copy already in Downloads is used instead when there is one, and if the download fails the download page is opened and its setup started from here as soon as it lands. Then it watches for up to 15 minutes for that setup to put Battle.net on the PC and starts the `Battle.net.exe` it found, wherever it was installed. The watch is a timer, not a wait: the window keeps painting and taking clicks, the row reads `Waiting` with no button, and the panel refreshes itself when it ends |
 | 3. Battle.net updated and signed in | Asks Battle.net's Agent for the session with the token Battle.net writes into its own log (`Agent.<build>\Logs\Agent-*.log`, a new one per run), trying the newest few so a token from an earlier run cannot make a signed-in client read as signed out; running without that confirmation says so instead of claiming the player is signed out. | **Open Battle.net**, **Check again** |
 | 4. Where the game goes | The folder Battle.net installs into, and the language Battle.net installs in (English (US) by default; the twelve languages Battle.net serves this game in can be picked). | **Choose folder**, language list |
-| 5. Start the install | Queues the game in Battle.net and follows the progress: while it downloads, the row reads `Waiting` with the percentage in its text, and it turns `Done` by itself when Battle.net has finished, which is also when the client is offered - closing the panel does not lose that offer: a download that finishes with no panel open is asked about the next time `Set up Black Ops 4` is opened, before the panel is shown. | **Install Black Ops 4** |
+| 5. Start the install | Asks Battle.net where its own record has the game (`GET /game/viper`) first, and refuses twice: a record pointing at a folder that still holds a stopped attempt's files is what makes the client show `Update` and ignore a new install, so it is sent to Uninstall that game in Battle.net instead of queueing into a 0% download; a game Battle.net already has installed elsewhere is pointed at with **Change folder** instead of a second copy. Then it queues the game in Battle.net and follows the progress: while it downloads, the row reads `Waiting` with the percentage in its text, and it turns `Done` by itself when Battle.net has finished, which is also when the client is offered - closing the panel does not lose that offer: a download that finishes with no panel open is asked about the next time `Set up Black Ops 4` is opened, before the panel is shown. | **Install Black Ops 4** |
 | 6. Project BO4 client | Shield's files, on top of the finished game. Asked by itself once step 5 has finished downloading (the same question this button asks); a `no` leaves the button there. | **Install Project BO4 (Shield)** |
 
 The setup is fetched and started by the utility (`Save-BattleNetSetup`, `Start-BattleNetSetup`),
@@ -94,19 +94,24 @@ to. The protocol is documented on [wowdev.wiki](https://wowdev.wiki/Agent); the 
 sends the same requests a Battle.net install does, using PowerShell only, so no
 third-party executable is shipped or run:
 
-1. `GET /agent` - the session token (`authorization`) and the region. That request itself
+1. `GET /game/viper` - where Battle.net's own record has the game (`install_dir`), whether
+   it is `installed`, and `download_complete`. A record whose folder still has files and
+   that is not an installed game is a stopped attempt: Battle.net shows it as Update and
+   would ignore a new install, so the utility refuses here and says to Uninstall the game
+   in Battle.net first. A folder the record names that is gone does not block anything.
+2. `GET /agent` - the session token (`authorization`) and the region. That request itself
    needs the token, which Battle.net writes into its own logs: the newest completion of
    `Agent.dat` and of every `Agent-*.log` (in `Agent\Logs` and inside `Agent.<build>\Logs`,
    where a current client keeps the live one) is read for it, and the newest few are tried,
    because each run of Battle.net makes a new token and an old one is refused with a `401`.
-2. `POST /install` - `uid: viper`, `instructions_patch_url` for
+3. `POST /install` - `uid: viper`, `instructions_patch_url` for
    `<region>.patch.battle.net:1119/viper`, `instructions_product: NGDP`,
    `monitor_pid`, `priority.insert_at_head`.
-3. `POST /install/viper` - `finalized`, `game_dir`, `language: ["<locale>"]`,
+4. `POST /install/viper` - `finalized`, `game_dir`, `language: ["<locale>"]`,
    `selected_locale: <locale>`, `selected_asset_locale: <locale>`, `shortcut: all`
    (`<locale>` is `enUS` until another language is picked in the panel).
-4. `POST /update/viper` - starts the download.
-5. `GET /install/viper` every few seconds - `progress`, `playable`, `download_complete`,
+5. `POST /update/viper` - starts the download.
+6. `GET /install/viper` every few seconds - `progress`, `playable`, `download_complete`,
    shown in step 5's own text and in the log. The request is started and read on a later
    tick (`HttpWebRequest.BeginGetResponse`), so a slow Agent never holds the window.
 
