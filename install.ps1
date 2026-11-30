@@ -3094,8 +3094,9 @@ function Get-GameCatalog {
                         @('project-bo4/launcher/Sounds/startup_sound.mp3', 4431360, 'c609c9f853698653f2543a43d1a805dcb40f2550de24d8fa336cceefab3b72dd'))))))
             Note = 'Not sold on Steam: Set up Black Ops 4 installs it with Battle.net (product viper, in the language you pick, English (US) by default). Install Project BO4 then keeps your BlackOps4.exe and LPC backed up, puts the build the client supports in place and downloads Shield''s client files (about 2.2 GB). Play opens Shield''s launcher with your name and server set; press Play Client there. Repair fixes the black screen at start.'
             Modes = @(
-                (New-CatalogMode 'online' 'Online' -Exe 'Launch Project BO4.exe' -Clients @('shield') -UseName $false -NoDefaultArguments $true -Config @{ File = 'project-bo4.json'; Values = @{ 'demonware.ipv4' = '78.157.42.107' }; NameKey = 'identity.name' }),
-                (New-CatalogMode 'offline' 'Offline' -Exe 'Launch Project BO4.exe' -Clients @('shield') -UseName $false -NoDefaultArguments $true -Config @{ File = 'project-bo4.json'; Values = @{ 'demonware.ipv4' = '127.0.0.1' }; NameKey = 'identity.name' }))
+                # One Play: the client picks its server itself, so the card no longer asks the
+                # player to choose between an online and an offline mode.
+                (New-CatalogMode 'play' 'Play' -Exe 'Launch Project BO4.exe' -Clients @('shield') -UseName $false -NoDefaultArguments $true -Config @{ File = 'project-bo4.json'; Values = @{ 'demonware.ipv4' = '78.157.42.107' }; NameKey = 'identity.name' }))
             Repair = @('BlackOps4.start')
             Available = $true; UnavailableReason = '' }
         # HorizonMW's official launcher (api.horizonmw.org) goes into its own folder, as
@@ -4726,6 +4727,9 @@ function Install-GameClient {
         $null = Invoke-ShieldContentSync -GameFolder $GameFolder
         # the sync brings the game exe the client loads (project-bo4/launcher/exe.zip) with it
         $null = Set-ShieldGameExeForClient -GameFolder $GameFolder
+        # the client's own bot names and its random-skins setting, both read by the client
+        $null = Set-ShieldBotNamesForClient -GameFolder $GameFolder
+        $null = Set-ShieldRandomBots -GameFolder $GameFolder
     }
     if ($client.Source -eq 'hmw') { Complete-HmwSetup -Client $client -GameFolder $GameFolder }
     return [pscustomobject]@{ GameFolder = $GameFolder; Downloaded = (& $count 'download'); Current = (& $count 'current'); Derived = (& $count 'derive'); Kept = (& $count 'keep'); Skipped = (& $count 'skip') }
@@ -4756,6 +4760,9 @@ function Update-GameClient {
         $null = Invoke-ShieldContentSync -GameFolder $GameFolder
         # Battle.net's Scan and Repair puts the game's own exe back, so this runs on every update
         $null = Set-ShieldGameExeForClient -GameFolder $GameFolder
+        # an update that brings a fresh client also keeps its bot names and skins setting
+        $null = Set-ShieldBotNamesForClient -GameFolder $GameFolder
+        $null = Set-ShieldRandomBots -GameFolder $GameFolder
         return [pscustomobject]@{ Downloaded = $installed }
     }
     # GitHub clients and the HMW launcher move to their newest release.
@@ -5100,6 +5107,59 @@ function Get-ShieldLauncherPath { param([Parameter(Mandatory)][string]$GameFolde
 # Runs Shield's launcher without its window: --check reports what it would download,
 # --sync downloads it (the launcher's own content updater, with its own checksums).
 # The result is the launcher's content-sync.log.
+# How much of Shield's content download is on disk. Its parts land in
+# project-bo4/temp/launcher_dl until the launcher puts them together, so a download resumed
+# after a restart starts at what is already there and the tracker follows it, not 0.
+function Get-ShieldDownloadBytes {
+    param([Parameter(Mandatory)][string]$GameFolder)
+    $root = Join-Path $GameFolder 'project-bo4\temp\launcher_dl'
+    if (-not (Test-Path -LiteralPath $root -PathType Container)) { return [int64]0 }
+    $sum = [int64]0
+    foreach ($item in @(Get-ChildItem -LiteralPath $root -Recurse -File -Force -ErrorAction SilentlyContinue)) { $sum += [int64]$item.Length }
+    return $sum
+}
+
+# The one moving line for Shield's content download, in the words the Battle.net download
+# already uses: "Shield: downloading 1.34 GB of 2.20 GB (61%) - 9.6 MB/s - 2 minute(s) left".
+# Only numbers that are known appear; an install phase counts files, not bytes.
+function Format-ShieldProgress {
+    param([string]$Phase = '', [int64]$Done = 0, [int64]$Total = 0, [double]$Rate = 0, [double]$SecondsLeft = 0, [int]$Files = 0)
+    switch ($Phase) {
+        'downloading' {
+            $parts = [System.Collections.Generic.List[string]]::new()
+            if ($Total -gt 0) {
+                $parts.Add(('{0:0.#}%' -f ([double]$Done / [double]$Total * 100)))
+                $parts.Add(('{0} of {1}' -f (Format-BattleNetSize $Done), (Format-BattleNetSize $Total)))
+            } elseif ($Done -gt 0) {
+                $parts.Add((Format-BattleNetSize $Done))
+            }
+            if ($Rate -gt 0) { $parts.Add((Format-BattleNetSize $Rate) + '/s') }
+            if ($Rate -gt 0 -and $SecondsLeft -gt 0) { $parts.Add((Format-BattleNetTimeLeft -Seconds $SecondsLeft)) }
+            if ($parts.Count -eq 0) { return 'Shield: downloading the client, the support mod and Target Range ...' }
+            return ('Shield: downloading {0}' -f ($parts -join ' - '))
+        }
+        'installing' {
+            if ($Files -gt 0) { return ('Shield: installing {0} file(s) ...' -f $Files) }
+            return 'Shield: putting the downloaded files in place ...'
+        }
+        'checking' { return 'Shield: checking what has to be downloaded ...' }
+        'launcher' { return 'Shield: downloading the launcher ...' }
+        default { return 'Shield: working ...' }
+    }
+}
+
+# The progress bar's share: the download's own percentage, and 100 while the files are put
+# in place (the download itself has finished by then).
+function Get-ShieldProgressPercent {
+    param([string]$Phase = '', [int64]$Done = 0, [int64]$Total = 0)
+    if ($Phase -eq 'installing') { return 100 }
+    if ($Phase -ne 'downloading' -or $Total -le 0) { return 0 }
+    $percent = [int][Math]::Floor(([double]$Done / [double]$Total) * 100)
+    if ($percent -lt 0) { return 0 }
+    if ($percent -gt 100) { return 100 }
+    return $percent
+}
+
 function Invoke-ShieldLauncherHeadless {
     param([Parameter(Mandatory)][string]$GameFolder, [switch]$Sync, [int]$TimeoutMinutes = 360)
     $exe = Get-ShieldLauncherPath -GameFolder $GameFolder
@@ -5116,15 +5176,53 @@ function Invoke-ShieldLauncherHeadless {
     Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
     $process = Start-Process -FilePath $exe -ArgumentList $(if ($Sync) { '--sync' } else { '--check' }) -WorkingDirectory $launcherDir -WindowStyle Hidden -PassThru
     $deadline = [DateTime]::UtcNow.AddMinutes($TimeoutMinutes)
-    $shown = 0
+    # 2.2 GB takes minutes, so the download is followed second by second: one line in the
+    # activity log that is rewritten as it moves (the same way as Battle.net's), and the
+    # window's own progress bar.
+    $watch = [pscustomobject]@{ LogLine = $null; Samples = [System.Collections.Generic.List[object]]::new(); ConsolePhase = ''; ConsolePercent = -1 }
+    $phase = ''
+    $total = [int64]0
     while (-not $process.HasExited -and [DateTime]::UtcNow -lt $deadline) {
-        Start-Sleep -Seconds 2
+        Start-Sleep -Seconds 1
         Invoke-UiPump
-        if (Test-Path -LiteralPath $log) {
-            $lines = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue)
-            for (; $shown -lt $lines.Count; $shown++) { if ($lines[$shown] -match '^phase (.+) total (\d+)') { Write-Info ("Shield: {0} ({1})" -f $Matches[1], $Matches[2]) } }
+        if (-not (Test-Path -LiteralPath $log)) { continue }
+        # the launcher truncates this log and writes a phase line as it moves on
+        foreach ($line in @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue)) {
+            if ($line -match '^phase (.+) total (\d+)') { $phase = $Matches[1]; $total = [int64]$Matches[2] }
         }
+        if (-not $phase) { continue }
+        $done = if ($phase -eq 'downloading') { Get-ShieldDownloadBytes -GameFolder $GameFolder } else { [int64]0 }
+        $now = [DateTime]::UtcNow
+        if ($phase -eq 'downloading') {
+            $watch.Samples.Add([pscustomobject]@{ At = $now; Bytes = $done })
+            while ($watch.Samples.Count -gt 2 -and ($now - $watch.Samples[0].At).TotalSeconds -gt 6) { $watch.Samples.RemoveAt(0) }
+        }
+        $rate = [double]0
+        if ($watch.Samples.Count -ge 2) {
+            $span = ($watch.Samples[$watch.Samples.Count - 1].At - $watch.Samples[0].At).TotalSeconds
+            if ($span -gt 0.2) { $rate = [Math]::Max([double]0, ([double]($done - $watch.Samples[0].Bytes) / $span)) }
+        }
+        $left = if ($rate -gt 0 -and $total -gt $done) { ([double]($total - $done) / $rate) } else { [double]0 }
+        $percent = Get-ShieldProgressPercent -Phase $phase -Done $done -Total $total
+        $text = Format-ShieldProgress -Phase $phase -Done $done -Total $total -Rate $rate -SecondsLeft $left -Files $total
+        if (($null -eq $global:OutputBox) -or ($null -eq $global:LogEntries)) {
+            # a console run has no line to rewrite, so it prints every tenth of the way
+            if ($phase -ne $watch.ConsolePhase -or $percent -ge ($watch.ConsolePercent + 10)) {
+                Write-Info $text
+                $watch.ConsolePhase = $phase; $watch.ConsolePercent = $percent
+            }
+        } else {
+            $entry = $watch.LogLine
+            if ($null -ne $entry -and $global:LogEntries.Contains($entry) -and (Set-LogEntryText -Entry $entry -Text $text)) {
+                if ($global:LogEntries[$global:LogEntries.Count - 1] -ne $entry) { Move-LogEntryToEnd -Entry $entry }
+            } else {
+                Add-LogEntry -Text $text -Color '#00A8FF'
+                if ($global:LogEntries.Count -gt 0) { $watch.LogLine = $global:LogEntries[$global:LogEntries.Count - 1] }
+            }
+        }
+        Write-Progress -Activity 'Shield client' -Status ('{0}%' -f $percent) -PercentComplete $percent
     }
+    Write-Progress -Activity 'Shield client' -Completed
     if (-not $process.HasExited) { try { $process.Kill() } catch { Write-Verbose 'Already closed.' }; $result.Error = 'Shield''s launcher did not finish in time.'; return $result }
     $result = ConvertFrom-ShieldSyncLog -Lines @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue)
     if ($process.ExitCode -ne 0 -and -not $result.Error) { $result.Error = "Shield's launcher exited with code $($process.ExitCode)." }
@@ -5153,6 +5251,66 @@ function Invoke-ShieldContentSync {
     if ($result.Synced -or ($result.Ok -and $result.Ready -and $result.Download -eq 0)) { Write-Ok 'Shield''s files are downloaded and checked by its launcher.'; return $result }
     Write-Warn "Shield's launcher did not finish its download: $(if ($result.Error) { $result.Error } else { 'no result' }). Use Update to try again, or open Shield's launcher (Play) and press Download all."
     return $result
+}
+
+# The client's custom bot names: project-bo4/bots.txt, one name per line. The client reads it
+# itself and logs "[ BOTS ]: Loaded %zu custom bot name(s) from ..." (its own stock names are
+# Not, NierPea, ATE47, Wanted, Divity and RealD4rk9). Our list goes in only when the file is
+# missing or still exactly this list, so names a player typed are never overwritten.
+function Get-ShieldBotNames { return @('Lark_Star', 'Muhi', 'Rafie', 'Sharko', 'Slomo', 'xib', 'melly') }
+
+function Set-ShieldBotNames {
+    param([Parameter(Mandatory)][string]$GameFolder)
+    $path = Join-Path $GameFolder 'project-bo4\bots.txt'
+    $result = [pscustomobject]@{ Written = $false; Reason = ''; Path = $path; Names = @(Get-ShieldBotNames) }
+    if (Test-Path -LiteralPath $path -PathType Leaf) {
+        $lines = @(Get-Content -LiteralPath $path -ErrorAction SilentlyContinue | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ })
+        $same = ($lines.Count -eq $result.Names.Count)
+        if ($same) {
+            for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -ne $result.Names[$i]) { $same = $false; break } }
+        }
+        # still our list: nothing to do, and no second copy of it is written
+        $result.Reason = if ($same) { 'current' } else { 'kept' }
+        return $result
+    }
+    $dir = Split-Path -Parent $path
+    if (-not (Test-Path -LiteralPath $dir -PathType Container)) { $null = New-Item -ItemType Directory -Path $dir -Force }
+    [IO.File]::WriteAllText($path, (($result.Names -join "`r`n") + "`r`n"), [Text.UTF8Encoding]::new($false))
+    $result.Written = $true; $result.Reason = 'written'
+    return $result
+}
+
+function Set-ShieldBotNamesForClient {
+    param([Parameter(Mandatory)][string]$GameFolder)
+    $result = Set-ShieldBotNames -GameFolder $GameFolder
+    if ($result.Reason -eq 'written') {
+        Write-Ok ("Custom bot names added for Shield's client ({0}) in project-bo4\bots.txt; the client reads them when it starts." -f ($result.Names -join ', '))
+    } elseif ($result.Reason -eq 'kept') {
+        Write-Info 'Your own bot names in project-bo4\bots.txt are kept.'
+    }
+    return $result
+}
+
+# Random bot skins and camos are the client's own "random bots" setting, kept in
+# project-bo4.json as lua.botsrandom. Setting it on every install would undo a player's
+# choice, so it is written only when the file exists and the key is missing.
+function Set-ShieldRandomBots {
+    param([Parameter(Mandatory)][string]$GameFolder)
+    $path = Join-Path $GameFolder 'project-bo4.json'
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $false }
+    $data = $null
+    try { $data = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop }
+    catch { Write-Info 'project-bo4.json could not be read; its random bots setting was left alone.'; return $false }
+    $lua = $null
+    if ($null -ne $data.PSObject.Properties['lua']) { $lua = $data.PSObject.Properties['lua'].Value }
+    if ($null -ne $lua -and $null -ne $lua.PSObject.Properties['botsrandom']) {
+        $value = [int]$lua.PSObject.Properties['botsrandom'].Value
+        if ($value -ne 1) { Write-Info 'Random bot skins and camos are off in Shield Settings > Misc (random bots); turn them on there to get different skins.' }
+        return $false
+    }
+    $null = Set-JsonSettingValues -Path $path -Values @{ 'lua.botsrandom' = 1 }
+    Write-Ok 'Random bot skins and camos turned on for Shield''s client (project-bo4.json: lua.botsrandom = 1); Shield Settings > Misc shows it as random bots.'
+    return $true
 }
 
 # Shield's content package carries project-bo4/launcher/exe.zip: the BlackOps4.exe its client
@@ -6941,7 +7099,7 @@ function Get-Bo4SetupSteps {
     # before the download is done, and putting the supported build over a game that is still
     # being written would be undone by the next patch step.
     $steps.Add([pscustomobject]@{ Id = 'client'; Number = 6; Title = 'Project BO4 client'
-        Detail = $(if ($clientInstalled) { 'Installed. Play Online or Offline on the card, then press Play Client in Shield''s launcher.' } elseif ($downloading) { 'Available once Battle.net has finished downloading the game: this row turns To do then, and nothing else has to be pressed.' } elseif (-not $hasGame) { 'Available once the game is installed.' } else { 'Puts the build the client supports (and the LPC files) in place, with your own BlackOps4.exe and LPC backed up first, and downloads Shield''s client files (about 2.2 GB).' })
+        Detail = $(if ($clientInstalled) { 'Installed. Press Play on the card, then Play Client in Shield''s launcher.' } elseif ($downloading) { 'Available once Battle.net has finished downloading the game: this row turns To do then, and nothing else has to be pressed.' } elseif (-not $hasGame) { 'Available once the game is installed.' } else { 'Puts the build the client supports (and the LPC files) in place, with your own BlackOps4.exe and LPC backed up first, and downloads Shield''s client files (about 2.2 GB).' })
         State = $(if ($clientInstalled) { 'Done' } elseif ($downloading -or -not $hasGame) { 'Waiting' } else { 'To do' })
         Buttons = $(if (-not $clientInstalled -and $hasGame -and -not $downloading) { @(@{ Label = 'Install Project BO4 (Shield)'; Action = 'client' }) } else { @() }) })
     return $steps.ToArray()
@@ -10826,7 +10984,9 @@ function Update-GamesPage {
             if (@($game.Clients | Where-Object { $_.Id -eq 'plutonium' }).Count -gt 0) { $null = $buttons.Children.Add((& $button 'Plutonium login' @{ Action = 'plutologin'; Game = $game.Id } 'Open Plutonium to sign in')) }
             foreach ($mode in $game.Modes) {
                 $blocker = Get-ModeBlocker -Game $game -Mode $mode -GameFolder $found.Folder
-                $null = $buttons.Children.Add((& $button "Play: $($mode.Label)" @{ Action = 'play'; Game = $game.Id; Mode = $mode.Id } $blocker (-not $blocker)))
+                # A game with one mode gets one button: Play, not "Play: Play".
+                $playLabel = if (@($game.Modes).Count -eq 1) { 'Play' } else { "Play: $($mode.Label)" }
+                $null = $buttons.Children.Add((& $button $playLabel @{ Action = 'play'; Game = $game.Id; Mode = $mode.Id } $blocker (-not $blocker)))
             }
             $repairFiles = Get-CatalogRepairFiles -Game $game
             if ($repairFiles.Count -gt 0) { $null = $buttons.Children.Add((& $button 'Repair' @{ Action = 'repair'; Game = $game.Id } ('Fixes a black screen at start: deletes ' + ($repairFiles -join ', ')))) }

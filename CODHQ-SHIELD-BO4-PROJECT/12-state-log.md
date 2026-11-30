@@ -342,12 +342,44 @@ The tracked release tree is the fork's intended build output: a Release build co
 `build/bin/x64/Release/Shield_Launcher.exe`, and `tools/smoke-launcher.ps1` now fails when that copy
 drifts from the fresh build.
 
+## Launcher `1.1.4-codhq.3` and the installer's BO4 pass (tree only, not released)
+
+The fork's tree now carries `CODHQ_VERSION 1.1.4-codhq.3` with the launcher changes from the
+same session that produced the installer work below; **no tag was pushed, so `releases/latest`
+still serves `v1.1.4-codhq.2`** (manifest `sha256:2f229684…`, the exe on the test PC) and a PC
+on `.2` updates only once a maintainer pushes `v1.1.4-codhq.3`.
+
+Launcher: our background art is an `UI_ART` RCDATA resource, so `Shield_Launcher.exe` run
+outside a game folder shows it too (the game's `images/launcher.png` is still used when the
+resource is missing); the dock's grid is `minmax(0,max-content) minmax(0,1fr) max-content` with
+a compact layout under 1120px, so nothing overlaps at the 1000x620 minimum window; the three
+chips never wrap (`white-space: nowrap`, tighter padding) and the Discord link reads "Project
+BO4 Discord".
+
+Installer: Shield's 2.2 GB client download keeps one activity-log line that is rewritten every
+second (`Shield: downloading 1.34 GB of 2.20 GB (61%) - 9.6 MB/s - 2 minute(s) left`, then
+`Shield: installing 61 file(s) ...`), fills the window's progress bar, and on a resume starts
+from the parts in `project-bo4/temp/launcher_dl`; the install and every update write
+`project-bo4/bots.txt` (Lark_Star, Muhi, Rafie, Sharko, Slomo, xib, melly) unless the player has
+a list of their own, and set `lua.botsrandom = 1` only when `project-bo4.json` has no such key;
+Black Ops 4 has one **Play** button again (one mode, the client server `78.157.42.107`), and a
+single-mode game's card button is plain `Play`.
+
+Checks on this PC: full suite 359/359 (Windows PowerShell 5.1), BO4 file 113/113, launcher
+Release build + `tools/smoke-launcher.ps1` (`codhq v1.1.4-codhq.3`, product `CodHQ Shield
+Launcher`, tracked release copies match), `dist/Check-Eol.ps1` clean, `dist/CodHQ-Setup.exe`
+rebuilt (`sha256:fd9a18dd…`). PowerShell 7 is not installed on this PC, so the 7 run is left to
+CI. The page was looked at in a browser at 1000x620: chips on one line, and the dock's boxes
+measured `controls 140-449`, `play 459-963` inside `dock 6-974` - no overlap.
+
 ## Current status — the last word
 
 Everything above is a chronological entry; where an earlier entry says the exe reports
 `1.1.4-codhq.1`, it describes the build at that moment. **The current state is `v1.1.4-codhq.2`**:
 `CODHQ_VERSION 1.1.4-codhq.2` at `f5bf49e`, the release marked latest with
 `sha256:2f229684f1ffdbafb419cccd7c4b2efcb65c20618f2b08e8321446d6666592c2`, the exe printing
-`codhq v1.1.4-codhq.2`, the installer `main` at `038e28d` with 285/285 green in both shells. See
+`codhq v1.1.4-codhq.2`, the installer `main` at `038e28d` with 285/285 green in both shells. The
+fork's working tree (source and the tracked release copy) is `1.1.4-codhq.3`, waiting for a
+maintainer's tag; `releases/latest` stays `.2` until then. See
 [Current pointers](#current-pointers) for the table; `v1.1.4-codhq.1` remains published at its own
 tag and is no longer what `releases/latest` serves.

@@ -280,9 +280,16 @@ time, and the utility does each step itself:
 
 If you already have the game folder, **Change folder** and Install Project BO4 are all
 you need: a folder that already holds `BlackOps4.exe` never shows the setup panel, and
-Project BO4 stays greyed out until the game itself is there. **Play: Online** /
-**Play: Offline** writes your name and the server into `project-bo4.json` and opens
-Shield's launcher; press Play Client there. **Repair** deletes `BlackOps4.start`
+Project BO4 stays greyed out until the game itself is there. **Play** writes your name
+into `project-bo4.json` and opens Shield's launcher; press Play Client there.
+
+Shield's own download (about 2.2 GB) is followed while it runs: the activity log keeps one
+line that is rewritten as it moves (`Shield: downloading 1.34 GB of 2.20 GB (61%) - 9.6 MB/s -
+2 minute(s) left`), the window's progress bar fills, and a resumed download counts what is
+already on disk instead of starting at 0. The install also writes the client's custom bot
+names to `project-bo4\bots.txt` (Lark_Star, Muhi, Rafie, Sharko, Slomo, xib, melly) unless you
+have your own list there; random bot skins and camos are the client's own setting, which the
+install only writes when `project-bo4.json` does not have it yet. **Repair** deletes `BlackOps4.start`
 (Shield's fix for a black screen at start). **Remove** deletes everything the launcher
 added and puts your exe and LPC files back. **Battle.net not working?** in the panel runs
 the guide's own recovery: close Battle.net, delete its Agent log files, start it again.

@@ -2208,3 +2208,114 @@ Describe 'The Project BO4 client waits for the download' {
         { Install-GameClient -GameId 'bo4' -ClientId 'shield' -GameFolder $script:bo4DownloadFolder } | Should -Throw '*install plan reached*'
     }
 }
+
+Describe "Shield's own download and the client's settings" {
+    BeforeAll {
+        function Write-TestBytes {
+            param([Parameter(Mandatory)][string]$Path, [int]$Count = 0)
+            $dir = Split-Path -Parent $Path
+            if (-not (Test-Path -LiteralPath $dir -PathType Container)) { $null = New-Item -ItemType Directory -Path $dir -Force }
+            [IO.File]::WriteAllBytes($Path, [byte[]]::new($Count))
+        }
+    }
+
+    It 'counts what a fresh download has written so far' {
+        $folder = Join-Path $TestDrive 'shield-dl-fresh'
+        $parts = Join-Path $folder 'project-bo4\temp\launcher_dl'
+        Write-TestBytes -Path (Join-Path $parts 'chunk-1.bin') -Count 1024
+        Write-TestBytes -Path (Join-Path $parts 'game\chunk-2.bin') -Count 2048
+        Get-ShieldDownloadBytes -GameFolder $folder | Should -Be 3072
+    }
+
+    It 'counts a resumed download from the parts already on disk' {
+        $folder = Join-Path $TestDrive 'shield-dl-resumed'
+        $parts = Join-Path $folder 'project-bo4\temp\launcher_dl'
+        Write-TestBytes -Path (Join-Path $parts 'done.bin') -Count 1048576
+        Get-ShieldDownloadBytes -GameFolder $folder | Should -Be 1048576
+        # and nothing at all before the first part lands
+        Get-ShieldDownloadBytes -GameFolder (Join-Path $TestDrive 'shield-dl-empty') | Should -Be 0
+    }
+
+    It 'writes the download as one line, in the words the Battle.net download uses' {
+        $line = Format-ShieldProgress -Phase 'downloading' -Done 1572864 -Total 2358705162 -Rate 1048576 -SecondsLeft 120
+        $line | Should -BeLike 'Shield: downloading*'
+        $line | Should -Match '0[.,]1%'
+        $line | Should -Match '1[.,]50 MB of 2[.,]20 GB'
+        $line | Should -Match '1[.,]00 MB/s'
+        $line | Should -Match '2 minute\(s\) left'
+    }
+
+    It 'claims no speed or time left it has not measured' {
+        $line = Format-ShieldProgress -Phase 'downloading' -Done 1572864 -Total 2358705162
+        $line | Should -Match '1[.,]50 MB of 2[.,]20 GB'
+        $line | Should -Not -Match '/s'
+        $line | Should -Not -Match 'left'
+    }
+
+    It 'counts files while the files are put in place' {
+        Format-ShieldProgress -Phase 'installing' -Files 61 | Should -Be 'Shield: installing 61 file(s) ...'
+        Format-ShieldProgress -Phase 'checking' | Should -Be 'Shield: checking what has to be downloaded ...'
+    }
+
+    It 'fills the progress bar by the download share' {
+        Get-ShieldProgressPercent -Phase 'downloading' -Done 500 -Total 1000 | Should -Be 50
+        Get-ShieldProgressPercent -Phase 'downloading' -Done 2000 -Total 1000 | Should -Be 100
+        Get-ShieldProgressPercent -Phase 'checking' -Done 0 -Total 0 | Should -Be 0
+        # the download is finished once the files go in place
+        Get-ShieldProgressPercent -Phase 'installing' -Done 0 -Total 61 | Should -Be 100
+    }
+
+    It 'writes our bot names once, into the file the client reads' {
+        $folder = Join-Path $TestDrive 'shield-bots'
+        $null = New-Item -ItemType Directory -Path (Join-Path $folder 'project-bo4') -Force
+        $first = Set-ShieldBotNames -GameFolder $folder
+        $first.Written | Should -BeTrue
+        $first.Reason | Should -Be 'written'
+        @(Get-Content -LiteralPath (Join-Path $folder 'project-bo4\bots.txt')) | Should -Be @('Lark_Star', 'Muhi', 'Rafie', 'Sharko', 'Slomo', 'xib', 'melly')
+        # a second install finds its own list and writes nothing again
+        $second = Set-ShieldBotNames -GameFolder $folder
+        $second.Written | Should -BeFalse
+        $second.Reason | Should -Be 'current'
+    }
+
+    It 'keeps a bot list the player edited' {
+        $folder = Join-Path $TestDrive 'shield-bots-owned'
+        $path = Join-Path $folder 'project-bo4\bots.txt'
+        Write-TestBytes -Path (Join-Path $folder 'project-bo4\keep.bin') -Count 1
+        [IO.File]::WriteAllText($path, "MyBot`r`nAnotherBot`r`n")
+        $result = Set-ShieldBotNames -GameFolder $folder
+        $result.Written | Should -BeFalse
+        $result.Reason | Should -Be 'kept'
+        Get-Content -LiteralPath $path -Raw | Should -Be "MyBot`r`nAnotherBot`r`n"
+    }
+
+    It 'turns random bot skins on only when the setting is missing' {
+        $folder = Join-Path $TestDrive 'shield-random-bots'
+        $null = New-Item -ItemType Directory -Path $folder -Force
+        $path = Join-Path $folder 'project-bo4.json'
+        [IO.File]::WriteAllText($path, '{"identity":{"name":"Lark_Star"}}')
+        Set-ShieldRandomBots -GameFolder $folder | Should -BeTrue
+        $data = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+        [int]$data.lua.botsrandom | Should -Be 1
+        $data.identity.name | Should -Be 'Lark_Star'
+        # and it never flips a choice the player made
+        [IO.File]::WriteAllText($path, '{"lua":{"botsrandom":0}}')
+        Set-ShieldRandomBots -GameFolder $folder | Should -BeFalse
+        [int](Get-Content -LiteralPath $path -Raw | ConvertFrom-Json).lua.botsrandom | Should -Be 0
+    }
+
+    It 'does not create project-bo4.json just to set a default' {
+        $folder = Join-Path $TestDrive 'shield-random-bots-absent'
+        $null = New-Item -ItemType Directory -Path $folder -Force
+        Set-ShieldRandomBots -GameFolder $folder | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $folder 'project-bo4.json') | Should -BeFalse
+    }
+
+    It 'offers one Play for Black Ops 4, with the client server written' {
+        $bo4 = Get-CatalogGame -Id 'bo4'
+        @($bo4.Modes).Count | Should -Be 1
+        @($bo4.Modes)[0].Id | Should -Be 'play'
+        @($bo4.Modes)[0].Label | Should -Be 'Play'
+        @($bo4.Modes)[0].Config.Values['demonware.ipv4'] | Should -Be '78.157.42.107'
+    }
+}

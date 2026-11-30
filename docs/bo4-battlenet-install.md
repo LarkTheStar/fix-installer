@@ -164,6 +164,28 @@ options for the product (`HKCU\Software\Blizzard Entertainment\Battle.net\Launch
 Options\VIPR`, `LOCALE` and `LOCALE_AUDIO`). It is `enUS` (English (US)) until the player
 picks another language in step 4.
 
+## Shield's own download and the client's bot names
+
+Once the game is installed, Shield's launcher downloads the client, the support mod and
+Target Range (about 2.2 GB) without its window. That download is followed the way Battle.net's
+is: the installer reads the `phase` and `total` lines the launcher writes to
+`project-bo4\launcher\content-sync.log`, measures the parts already in
+`project-bo4\temp\launcher_dl` (so a download resumed after a restart starts at what is there,
+not at 0), and keeps one activity-log line that is rewritten as it moves:
+`Shield: downloading 1.34 GB of 2.20 GB (61%) - 9.6 MB/s - 2 minute(s) left`, then
+`Shield: installing 61 file(s) ...`, then the launcher's own OK line. The window's progress
+bar follows the same percentage; a console run prints every tenth of the way. The rate is
+measured over the last few seconds, so an idle or resumed download never shows a made-up
+speed or time left.
+
+The install and every update also write `project-bo4\bots.txt`, the file the client itself
+reads (`[ BOTS ]: Loaded %zu custom bot name(s) from ...`): Lark_Star, Muhi, Rafie, Sharko,
+Slomo, xib and melly, one per line. The file is written only when it is missing or still
+exactly that list, so a player's own names are never overwritten. Random bot skins and camos
+are not a file of ours: they are the client's `lua.botsrandom` setting in `project-bo4.json`
+(Shield Settings > Misc), which the install sets to 1 only when the key is absent and never
+flips back off.
+
 ## The languages in step 4
 
 The list is the game's own, taken from Battle.net's product config for `viper` (its
