@@ -1660,3 +1660,111 @@ Describe "Reading Battle.net's own files" {
         @($step.Buttons | ForEach-Object { $_.Label }) -join '|' | Should -Be 'Open Battle.net|Check again'
     }
 }
+
+Describe 'Step 3 turning Done by itself' {
+    # Signing in used to need Check again. The panel now asks the Agent every few seconds with
+    # the same start-now/read-later pair the download watch uses, and refreshes itself (the
+    # panel closes and its own loop shows it again) the moment the sign-in answers.
+    BeforeAll {
+        Add-Type -AssemblyName WindowsBase
+
+        # Runs the watch the way its timer does (a tick every couple of seconds), in short
+        # steps, until it ends or the ticks run out.
+        function Wait-SignInWatch {
+            param([int]$Ticks = 40)
+            for ($tick = 0; $tick -lt $Ticks; $tick++) {
+                Update-Bo4SignInWatch
+                if ($null -eq $global:Bo4SignInWatch) { break }
+                Start-Sleep -Milliseconds 50
+            }
+        }
+
+        # The steps of a panel whose Battle.net is installed and still signed out.
+        function New-SignedOutSteps {
+            Mock Test-BattleNetInstalled { $true }
+            Mock Get-BattleNetSession { [pscustomobject]@{ Installed = $true; Executable = ''; Running = $true; SignedIn = $false; Base = ''; Error = 'not yet' } }
+            Mock Get-CatalogGameFolder { $null }
+            $global:MainWindow = [pscustomobject]@{ IsVisible = $false }
+            return @(Get-Bo4SetupSteps -Game (Get-CatalogGame -Id 'bo4'))
+        }
+    }
+
+    AfterEach {
+        Stop-Bo4SignInWatch
+        $global:MainWindow = $null
+        $global:Bo4SetupPanel = $null
+        $global:TestSignInRefresh = $null
+        $global:TestSignInStarts = $null
+    }
+
+    It 'asks the Agent by itself and refreshes the panel when the sign-in shows' {
+        $agent = Start-TestAgentServer -Token 'live-token'
+        try {
+            $steps = New-SignedOutSteps
+            $steps[2].State | Should -Be 'To do'
+            Mock Get-BattleNetAgent { New-TestAgent $agent }
+            Mock Get-BattleNetAgentTokenCandidates { @('live-token') }
+            Mock Update-Bo4SetupPanelAfterWait { $global:TestSignInRefresh = $true }
+
+            $watch = Start-Bo4SignInWatch -Steps $steps
+            $watch | Should -Not -BeNullOrEmpty
+            $null = Wait-SignInWatch
+
+            # The watch found the session and ended itself; the panel is told to show again.
+            $global:Bo4SignInWatch | Should -BeNullOrEmpty
+            $global:TestSignInRefresh | Should -BeTrue
+            @(Get-AgentRequests $agent 'GET' '/agent').Count | Should -BeGreaterThan 0
+        } finally { Stop-TestAgentServer $agent }
+    }
+
+    It 'keeps asking while the Agent refuses, and refreshes nothing' {
+        $agent = Start-TestAgentServer -DenySession
+        try {
+            $steps = New-SignedOutSteps
+            Mock Get-BattleNetAgent { New-TestAgent $agent }
+            Mock Get-BattleNetAgentTokenCandidates { @('stale-one', 'stale-two') }
+            Mock Update-Bo4SetupPanelAfterWait { $global:TestSignInRefresh = $true }
+
+            $null = Start-Bo4SignInWatch -Steps $steps
+            $null = Wait-SignInWatch -Ticks 8
+
+            $global:Bo4SignInWatch | Should -Not -BeNullOrEmpty
+            $global:TestSignInRefresh | Should -BeNullOrEmpty
+            # Both tokens were tried before it settled into waiting again.
+            @(Get-AgentRequests $agent 'GET' '/agent').Count | Should -BeGreaterThan 0
+        } finally { Stop-TestAgentServer $agent }
+    }
+
+    It 'does not ask when step 3 is already Done, or when there is no panel' {
+        Mock Get-BattleNetAgent { throw 'nothing may ask the Agent when there is nothing to wait for' }
+        Mock Get-BattleNetAgentTokenCandidates { throw 'no token lookup either' }
+        Mock Test-BattleNetInstalled { $true }
+        Mock Get-BattleNetSession { [pscustomobject]@{ Installed = $true; Executable = ''; Running = $true; SignedIn = $true; Base = ''; Error = '' } }
+        Mock Get-CatalogGameFolder { $null }
+        $global:MainWindow = [pscustomobject]@{ IsVisible = $false }
+        $signedIn = @(Get-Bo4SetupSteps -Game (Get-CatalogGame -Id 'bo4'))
+        $signedIn[2].State | Should -Be 'Done'
+        Start-Bo4SignInWatch -Steps $signedIn | Should -BeNullOrEmpty
+
+        # A console run lists the steps and returns: no window, so no timer to run.
+        Mock Get-BattleNetSession { [pscustomobject]@{ Installed = $true; Executable = ''; Running = $true; SignedIn = $false; Base = ''; Error = '' } }
+        $global:MainWindow = $null
+        Start-Bo4SignInWatch -Steps @(Get-Bo4SetupSteps -Game (Get-CatalogGame -Id 'bo4')) | Should -BeNullOrEmpty
+    }
+
+    It 'runs while the panel is open and stops when it closes' {
+        Mock Get-CatalogGameFolder { $null }
+        Mock Test-BattleNetInstalled { $true }
+        Mock Get-BattleNetSession { [pscustomobject]@{ Installed = $true; Executable = ''; Running = $true; SignedIn = $false; Base = ''; Error = '' } }
+        Mock Show-Bo4SetupDialog { '' }
+        Mock Start-Bo4SignInWatch { $global:TestSignInStarts = @($Steps).Count; $null }
+        Mock Stop-Bo4SignInWatch { }
+        $global:MainWindow = [pscustomobject]@{ IsVisible = $false }
+        Invoke-Bo4Setup -Game (Get-CatalogGame -Id 'bo4')
+        # Every step was handed over, step 3 among them, and the watch is stopped when the
+        # panel closes.
+        $global:TestSignInStarts | Should -Be 6
+        Should -Invoke Start-Bo4SignInWatch -Times 1 -Exactly
+        Should -Invoke Stop-Bo4SignInWatch -Times 1 -Exactly
+    }
+}

@@ -5897,6 +5897,114 @@ function Update-BattleNetGameWatch {
     }
 }
 
+# Step 3 turns Done by itself: while the panel is open and the row still says To do, a timer
+# asks the Agent over loopback every few seconds, using the same start-now/read-later pair the
+# download watch uses, so no tick ever waits for the Agent. When the sign-in answers, the panel
+# closes and its own loop shows it again with the row Done, the same refresh a finished wait
+# uses. Check again stays there for a one-press check.
+function Start-Bo4SignInWatch {
+    param([AllowEmptyCollection()][object[]]$Steps = @(), [int]$PollSeconds = 4, [int]$WatchMinutes = 720)
+    if ($null -ne $global:Bo4SignInWatch) { return $global:Bo4SignInWatch }
+    # Only while there is a panel to refresh: a console run lists the steps and returns.
+    if ($null -eq $global:MainWindow) { return $null }
+    $session = @($Steps) | Where-Object { $_.Id -eq 'session' } | Select-Object -First 1
+    $battlenet = @($Steps) | Where-Object { $_.Id -eq 'battlenet' } | Select-Object -First 1
+    if ($null -eq $session -or $null -eq $battlenet) { return $null }
+    # Battle.net installed and the sign-in still to do: the only time this row can change.
+    if ([string]$session.State -ne 'To do' -or [string]$battlenet.State -ne 'Done') { return $null }
+    $watch = [pscustomobject]@{ State = 'Watching'; Timer = $null; Poll = $null; Base = ''; Tokens = @(); TokenIndex = 0
+        Failures = 0; StartedUtc = [DateTime]::UtcNow; Deadline = [DateTime]::UtcNow.AddMinutes([Math]::Max(1, $WatchMinutes))
+        NextResolveSeconds = 0; PollSeconds = [Math]::Max(2, $PollSeconds) }
+    $null = Update-Bo4SignInWatchTarget -Watch $watch
+    $global:Bo4SignInWatch = $watch
+    try {
+        $timer = New-Object System.Windows.Threading.DispatcherTimer
+        $timer.Interval = [TimeSpan]::FromSeconds($watch.PollSeconds)
+        # A plain scriptblock: a closure would not see this script's own functions.
+        $timer.Add_Tick({ param($sender, $eventArgs) Update-Bo4SignInWatch })
+        $timer.Start()
+        $watch.Timer = $timer
+    } catch {
+        # No dispatcher (a console run): nothing would ever ask, so no watch is left behind.
+        $global:Bo4SignInWatch = $null
+        return $null
+    }
+    return $watch
+}
+
+function Stop-Bo4SignInWatch {
+    $watch = $global:Bo4SignInWatch
+    if ($null -eq $watch) { return }
+    if ($null -ne $watch.Timer) { try { $watch.Timer.Stop() } catch { }; $watch.Timer = $null }
+    if ($null -ne $watch.Poll) {
+        try { if ($null -ne $watch.Poll.Request) { $watch.Poll.Request.Abort() } } catch { }
+        $watch.Poll = $null
+    }
+    $watch.State = 'Stopped'
+    $global:Bo4SignInWatch = $null
+}
+
+# The Agent's address and the tokens worth trying, kept on the watch, so a tick that already
+# has them does no file or process work at all. Battle.net may still be starting when the
+# panel opens, so an empty answer is looked for again, at most once every ten seconds.
+function Update-Bo4SignInWatchTarget {
+    param([Parameter(Mandatory)]$Watch)
+    if ($Watch.Base -and @($Watch.Tokens).Count -gt 0) { return $true }
+    $elapsed = [int]([DateTime]::UtcNow - $Watch.StartedUtc).TotalSeconds
+    if ($elapsed -lt [int]$Watch.NextResolveSeconds) { return $false }
+    $Watch.NextResolveSeconds = $elapsed + 10
+    if (-not $Watch.Base) {
+        $found = $null
+        try { $found = Get-BattleNetAgent -NoStart } catch { $found = $null }
+        if ($null -eq $found) { return $false }
+        $Watch.Base = [string]$found.Base
+        if ($found.Token) { $Watch.Tokens = @([string]$found.Token) }
+    }
+    if (@($Watch.Tokens).Count -eq 0) {
+        $Watch.Tokens = @(Get-BattleNetAgentTokenCandidates)
+        $Watch.TokenIndex = 0
+    }
+    return [bool]($Watch.Base -and @($Watch.Tokens).Count -gt 0)
+}
+
+# One tick of the sign-in watch: it starts a request, reads the one that has already answered,
+# and returns. Nothing waits here, so the window keeps painting and taking clicks.
+function Update-Bo4SignInWatch {
+    param($Watch = $global:Bo4SignInWatch)
+    if ($null -eq $Watch -or [string]$Watch.State -ne 'Watching') { return }
+    if ([DateTime]::UtcNow -ge $Watch.Deadline) { Stop-Bo4SignInWatch; return }
+    if (-not (Update-Bo4SignInWatchTarget -Watch $Watch)) { return }
+    if ($null -eq $Watch.Poll) {
+        $tokens = @($Watch.Tokens)
+        $index = [Math]::Max(0, [Math]::Min([int]$Watch.TokenIndex, $tokens.Count - 1))
+        $Watch.Poll = Start-BattleNetProgressPoll -Base $Watch.Base -Path '/agent' -Token ([string]$tokens[$index]) -TimeoutSeconds 8
+        return
+    }
+    $call = Complete-BattleNetProgressPoll -Poll $Watch.Poll
+    if ($null -eq $call) { return }
+    $Watch.Poll = $null
+    if ($call.Ok) {
+        Stop-Bo4SignInWatch
+        Write-Ok 'Battle.net is running and signed in.'
+        Update-Bo4SetupPanelAfterWait
+        return
+    }
+    if ([int]$call.Status -in @(401, 403)) {
+        # Each run of Battle.net makes a new token, so the next one is tried before the row
+        # keeps waiting; when every one is refused its files are read again on a later tick.
+        if ([int]$Watch.TokenIndex -lt (@($Watch.Tokens).Count - 1)) { $Watch.TokenIndex++; return }
+        $Watch.Tokens = @(); $Watch.TokenIndex = 0
+        $Watch.NextResolveSeconds = [int]([DateTime]::UtcNow - $Watch.StartedUtc).TotalSeconds + 10
+        return
+    }
+    $Watch.Failures = [int]$Watch.Failures + 1
+    if ($Watch.Failures -ge 5) {
+        # The Agent may have been restarted on another port: look for it again.
+        $Watch.Failures = 0; $Watch.Base = ''; $Watch.Tokens = @(); $Watch.TokenIndex = 0
+        $Watch.NextResolveSeconds = 0
+    }
+}
+
 # Queues the game in Battle.net. Nothing of the game itself is downloaded by this
 # utility: the request only tells Battle.net what to install, where and in which
 # language, and then the progress is shown while Battle.net does the work.
@@ -6439,11 +6547,11 @@ function Get-Bo4SetupSteps {
     $session = $null
     if ($installed) { $session = Get-BattleNetSession }
     $signedIn = ($null -ne $session -and $session.SignedIn)
-    $sessionDetail = if ($waiting) { 'Battle.net is being installed. Sign in there once it opens, then press Check again.' }
+    $sessionDetail = if ($waiting) { 'Battle.net is being installed. Sign in there once it opens: this row turns Done by itself as soon as the sign-in shows.' }
         elseif (-not $installed) { 'Install Battle.net first.' }
         elseif ($signedIn) { 'Battle.net is running and signed in. You can close this window later: keeping Battle.net open until the download is done is the only requirement.' }
-        elseif ($session.Running) { 'Battle.net is running, but its Agent has not confirmed the sign-in yet. Log in there (and let the client finish any update), then press Check again. Keeping Battle.net open until it is done is the only requirement.' }
-        else { 'Open Battle.net, update it and log in, then press Check again. Keeping Battle.net open until it is done is the only requirement.' }
+        elseif ($session.Running) { 'Battle.net is running, but its Agent has not confirmed the sign-in yet. Log in there (and let the client finish any update): this panel asks by itself every few seconds and turns Done as soon as the sign-in shows, or press Check again. Keeping Battle.net open until it is done is the only requirement.' }
+        else { 'Open Battle.net, update it and log in: this panel asks by itself every few seconds and turns Done as soon as the sign-in shows, or press Check again. Keeping Battle.net open until it is done is the only requirement.' }
     $steps.Add([pscustomobject]@{ Id = 'session'; Number = 3; Title = 'Battle.net updated and signed in'
         Detail = $sessionDetail
         State = $(if (-not $installed) { 'Waiting' } elseif ($signedIn) { 'Done' } else { 'To do' })
@@ -6681,7 +6789,11 @@ function Invoke-Bo4Setup {
             $null = Request-Bo4ClientInstall -Game $Game
         }
         $steps = @(Get-Bo4SetupSteps -Game $Game)
-        $choice = Show-Bo4SetupDialog -Game $Game -Steps $steps
+        # Step 3 asks the Agent by itself while this panel is open, so signing in turns the row
+        # Done without pressing Check again (which stays there for a one-press check).
+        $null = Start-Bo4SignInWatch -Steps $steps
+        try { $choice = Show-Bo4SetupDialog -Game $Game -Steps $steps }
+        finally { Stop-Bo4SignInWatch }
         if ([string]::IsNullOrWhiteSpace($choice)) { return }
         if ($choice -eq 'getbnet') { $null = Start-BattleNetClientInstall }
         # A watch ends on its own and asks for this by closing the panel: there is nothing to

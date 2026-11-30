@@ -233,8 +233,10 @@ time, and the utility does each step itself:
 3. **Battle.net updated and signed in** - asks Battle.net's own Agent (the local service
    its Install button uses) whether the session is live, with the token Battle.net writes
    into its own log (a new one each run, and the newest few are tried, so a token from an
-   earlier run cannot make a signed-in client look signed out); **Open Battle.net** when it
-   is not, then **Check again**.
+   earlier run cannot make a signed-in client look signed out). **Open Battle.net** when it
+   is not: while the panel is open, the row asks the Agent by itself every few seconds (a
+   timer, like the other waits, so the window stays usable) and turns `Done` the moment you
+   sign in - **Check again** stays there for a one-press check.
 4. **Where the game goes** - **Choose folder**, then pick the language Battle.net
    installs in (English (US) by default, and only the twelve languages Battle.net
    really serves Black Ops 4 in are offered). Every code is written the way Battle.net

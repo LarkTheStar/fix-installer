@@ -26,7 +26,7 @@ step turns `Done` as soon as it is true.
 | --- | --- | --- |
 | 1. Get the tool | Nothing to download: this utility is the tool. | - |
 | 2. Battle.net installed | Finds `Battle.net.exe` in its usual folders and wherever Windows records it (the uninstall entry and Battle.net's own key), so an install on another drive counts. A leftover key without the executable does not. | **Install Battle.net** downloads Battle.net's own setup (`https://downloader.battle.net/download/getInstallerForGame?os=win&gameProgram=BATTLENET_APP&version=Live`, which answers with `Battle.net-Setup.exe` itself, about 4.7 MB) and runs it - a browser only saves that file, it never runs it, which left the panel waiting on a file nobody had started. Only a file with a valid Blizzard signature is run; a copy already in Downloads is used instead when there is one, and if the download fails the download page is opened and its setup started from here as soon as it lands. Then it watches for up to 15 minutes for that setup to put Battle.net on the PC and starts the `Battle.net.exe` it found, wherever it was installed. The watch is a timer, not a wait: the window keeps painting and taking clicks, the row reads `Waiting` with no button, and the panel refreshes itself when it ends |
-| 3. Battle.net updated and signed in | Asks Battle.net's Agent for the session with the token Battle.net writes into its own log (`Agent.<build>\Logs\Agent-*.log`, a new one per run), trying the newest few so a token from an earlier run cannot make a signed-in client read as signed out; running without that confirmation says so instead of claiming the player is signed out. | **Open Battle.net**, **Check again** |
+| 3. Battle.net updated and signed in | Asks Battle.net's Agent for the session with the token Battle.net writes into its own log (`Agent.<build>\Logs\Agent-*.log`, a new one per run), trying the newest few so a token from an earlier run cannot make a signed-in client read as signed out; running without that confirmation says so instead of claiming the player is signed out. While the panel is open the row asks the Agent by itself every four seconds, so signing in turns it `Done` without pressing anything; the panel then closes and shows itself again, as a finished wait does. | **Open Battle.net**, **Check again** |
 | 4. Where the game goes | The folder Battle.net installs into, and the language Battle.net installs in (English (US) by default; the twelve languages Battle.net serves this game in can be picked). | **Choose folder**, language list |
 | 5. Start the install | Asks Battle.net where its own record has the game (`GET /game/viper`) first, and refuses twice: a record pointing at a folder that still holds a stopped attempt's files is what makes the client show `Update` and ignore a new install, so it is sent to Uninstall that game in Battle.net instead of queueing into a 0% download; a game Battle.net already has installed elsewhere is pointed at with **Change folder** instead of a second copy. Then it queues the game in Battle.net and follows the progress: while it downloads, the row reads `Waiting` with the percentage in its text, and it turns `Done` by itself when Battle.net has finished, which is also when the client is offered - closing the panel does not lose that offer: a download that finishes with no panel open is asked about the next time `Set up Black Ops 4` is opened, before the panel is shown. | **Install Black Ops 4** |
 | 6. Project BO4 client | Shield's files, on top of the finished game. Asked by itself once step 5 has finished downloading (the same question this button asks); a `no` leaves the button there. | **Install Project BO4 (Shield)** |
@@ -68,6 +68,15 @@ loop answers it: `Request-Bo4ClientInstall` asks "... is downloaded. Install Pro
 question is asked from the loop, never from the watch's tick, so a dialog can never open
 inside a timer callback. The activity log keeps a line every 10% and one every five
 minutes, so a download that is slow is visibly alive.
+
+Step 3 is checked the same way, and just as non-blocking: while the panel is open and the row
+still says `To do`, a timer asks the Agent (`GET /agent`) with one candidate token per tick
+(`Start-Bo4SignInWatch`, `Update-Bo4SignInWatch`). A refused token moves to the next one; when
+every one is refused the Agent's own files are read again ten seconds later, and a run of
+failed requests makes it look for an Agent Battle.net restarted on another port. The moment
+the Agent answers, the watch ends, the log says the session is live, and the panel shows
+itself again with the row `Done` - the refresh a finished wait uses. `Check again` is still
+there for a one-press check.
 
 **Battle.net not working?** in the panel runs the recovery the guide gives for its own
 tool: close Battle.net, delete the files in

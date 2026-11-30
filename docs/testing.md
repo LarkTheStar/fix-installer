@@ -68,7 +68,9 @@ from its installer address and runs it, or runs one already in Downloads, or ope
 download page when it cannot fetch it, after which the utility watches for the setup without
 blocking the window and starts Battle.net itself once the setup has closed)
 and **Check again** once it is installed; installed but closed or signed out -> **Open
-Battle.net** and **Check again**; then **Choose folder**, **Install Black Ops 4**
+Battle.net**, sign in, and the row turns **Done** by itself within a few seconds (the panel
+asks the Agent on a timer; **Check again** is still there for a one-press check); then
+**Choose folder**, **Install Black Ops 4**
 (product `viper`, the language picked in step 4, `enUS` by default, sent to Battle.net's Agent - Battle.net downloads the
 game, so pausing and resuming happen there and this window can be closed), then
 **Install Project BO4 (Shield)**. **Battle.net not working?** does what the guide says
@@ -82,6 +84,9 @@ setup download and its Blizzard signature gate (an unsigned file is never run, p
 downloads are skipped, a setup already in Downloads is used, one that appears later is
 started once by the wait), a client offer that survives a panel closed when the download
 finished, the
+step-3 row asks the Agent by itself while the panel is open, tries the next token when one is
+refused, refreshes the panel once the sign-in answers and is stopped when the panel closes,
+the
 step-5 download watch starts without blocking, writes its percentage into that row, never
 waits inside a tick even against an Agent that does not answer, queues the game once, ends
 complete / handed over / timed out, offers the Project BO4 client by itself only after a
