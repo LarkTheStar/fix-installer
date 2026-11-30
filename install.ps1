@@ -5262,7 +5262,9 @@ function Get-BattleNetRegisteredExecutable {
         try {
             $entry = Get-ItemProperty -LiteralPath $key -ErrorAction Stop
             $location = [string]$entry.InstallLocation
-            if (-not [string]::IsNullOrWhiteSpace($location)) { $candidates += (Join-Path $location 'Battle.net.exe') }
+            if (-not [string]::IsNullOrWhiteSpace($location)) {
+                foreach ($file in @(Get-BattleNetClientNames)) { $candidates += (Join-Path $location $file) }
+            }
             $icon = ([string]$entry.DisplayIcon) -replace ',\s*-?\d+$', ''
             if (-not [string]::IsNullOrWhiteSpace($icon)) { $candidates += $icon.Trim('"') }
         } catch { }
@@ -5274,7 +5276,8 @@ function Get-BattleNetRegisteredExecutable {
             $entry = Get-ItemProperty -LiteralPath $key -ErrorAction Stop
             foreach ($name in @('InstallPath', 'InstallLocation', 'InstallDir', 'Path')) {
                 $value = [string]$entry.$name
-                if (-not [string]::IsNullOrWhiteSpace($value)) { $candidates += (Join-Path $value 'Battle.net.exe') }
+                if ([string]::IsNullOrWhiteSpace($value)) { continue }
+                foreach ($file in @(Get-BattleNetClientNames)) { $candidates += (Join-Path $value $file) }
             }
         } catch { }
     }
@@ -5284,13 +5287,20 @@ function Get-BattleNetRegisteredExecutable {
     return ''
 }
 
+# The client's own file goes by two names: Battle.net.exe, and Battle.net Launcher.exe,
+# which the 2.x client's updater puts in place of the first one (it redirects the old
+# shortcuts to it). A PC with only the launcher is still a PC with Battle.net on it.
+function Get-BattleNetClientNames { return @('Battle.net.exe', 'Battle.net Launcher.exe') }
+
 # Battle.net is not always in Program Files: the folders it uses by default are tried
 # first, then wherever Windows records that it really is.
 function Get-BattleNetExecutable {
     foreach ($root in @(${env:ProgramFiles(x86)}, $env:ProgramFiles)) {
         if ([string]::IsNullOrWhiteSpace($root)) { continue }
-        $exe = Join-Path $root 'Battle.net\Battle.net.exe'
-        if (Test-Path -LiteralPath $exe -PathType Leaf) { return $exe }
+        foreach ($name in @(Get-BattleNetClientNames)) {
+            $exe = Join-Path $root ('Battle.net\' + $name)
+            if (Test-Path -LiteralPath $exe -PathType Leaf) { return $exe }
+        }
     }
     return (Get-BattleNetRegisteredExecutable)
 }
@@ -5351,12 +5361,37 @@ function Get-BattleNetListeningPort {
     return 0
 }
 
+# Where the Agent writes: a Logs folder of its own, and one inside every Agent.<build>
+# folder. Both are searched, newest first, because a current client keeps its own log (the
+# one with the live token) in the numbered folder and leaves only the Switcher log above.
+function Get-BattleNetAgentLogFiles {
+    param([string]$Path, [int]$Newest = 3)
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path -PathType Container)) { return @() }
+    $folders = [System.Collections.Generic.List[string]]::new()
+    $folders.Add($Path)
+    $folders.Add((Join-Path $Path 'Logs'))
+    foreach ($child in @(Get-ChildItem -LiteralPath $Path -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'Agent.*' })) {
+        $folders.Add($child.FullName)
+        $folders.Add((Join-Path $child.FullName 'Logs'))
+    }
+    $found = [System.Collections.Generic.List[object]]::new()
+    $seen = [System.Collections.Generic.List[string]]::new()
+    foreach ($folder in $folders) {
+        foreach ($log in @(Get-ChildItem -LiteralPath $folder -Filter 'Agent-*.log' -File -ErrorAction SilentlyContinue)) {
+            if ($seen.Contains($log.FullName)) { continue }
+            $seen.Add($log.FullName)
+            $found.Add($log)
+        }
+    }
+    return @($found | Sort-Object LastWriteTime -Descending | Select-Object -First $Newest)
+}
+
 # Agent logs print the address it listens on (127.0.0.1:<port>), which is the fallback
 # when the process is gone by the time its port is looked for.
 function Get-BattleNetAgentPortFromLog {
     param([string]$LogDirectory)
     if ([string]::IsNullOrWhiteSpace($LogDirectory) -or -not (Test-Path -LiteralPath $LogDirectory -PathType Container)) { return 0 }
-    $logs = @(Get-ChildItem -LiteralPath $LogDirectory -Filter 'Agent-*.log' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 3)
+    $logs = @(Get-BattleNetAgentLogFiles -Path $LogDirectory -Newest 3)
     foreach ($log in $logs) {
         $lines = @(Get-Content -LiteralPath $log.FullName -Tail 500 -ErrorAction SilentlyContinue)
         for ($index = $lines.Count - 1; $index -ge 0; $index--) {
@@ -5384,14 +5419,36 @@ function Get-BattleNetAgentTokenFromFiles {
             if ($match.Success) { return $match.Groups[1].Value }
         } catch { }
     }
-    $logs = @(Get-ChildItem -LiteralPath (Join-Path $AgentDirectory 'Logs') -Filter 'Agent-*.log' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 3)
-    foreach ($log in $logs) {
+    foreach ($log in @(Get-BattleNetAgentLogFiles -Path $AgentDirectory -Newest 3)) {
         $text = ''
         try { $text = [IO.File]::ReadAllText($log.FullName) } catch { continue }
         $matches = [regex]::Matches($text, $pattern)
         if ($matches.Count -gt 0) { return $matches[$matches.Count - 1].Groups[1].Value }
     }
     return ''
+}
+
+# Every token worth trying, newest first. The Agent makes a new one each time Battle.net
+# starts, so a log from the last run holds a token the current Agent refuses; trying them
+# in order is what keeps a stale log from reading as "signed out".
+function Get-BattleNetAgentTokenCandidates {
+    param([string]$AgentDirectory = '', [int]$Most = 4)
+    if (-not $AgentDirectory) { $AgentDirectory = Get-BattleNetAgentDirectory }
+    $pattern = '(?i)authorization["'']?\s*[:=]\s*["'']?([0-9A-Za-z._-]{8,})'
+    $tokens = [System.Collections.Generic.List[string]]::new()
+    $first = Get-BattleNetAgentTokenFromFiles -AgentDirectory $AgentDirectory
+    if ($first) { $tokens.Add($first) }
+    foreach ($log in @(Get-BattleNetAgentLogFiles -Path $AgentDirectory -Newest 5)) {
+        $text = ''
+        try { $text = [IO.File]::ReadAllText($log.FullName) } catch { continue }
+        $matches = [regex]::Matches($text, $pattern)
+        for ($index = $matches.Count - 1; $index -ge 0 -and $tokens.Count -lt $Most; $index--) {
+            $value = $matches[$index].Groups[1].Value
+            if (-not $tokens.Contains($value)) { $tokens.Add($value) }
+        }
+        if ($tokens.Count -ge $Most) { break }
+    }
+    return $tokens.ToArray()
 }
 
 # One request to the Agent. Never throws: the caller decides what a failure means, and
@@ -5490,9 +5547,26 @@ function Get-BattleNetSession {
         if ($null -eq $agent) { $session.Error = 'Battle.net is not running.'; return $session }
         $session.Running = $true
         $session.Base = $agent.Base
-        $check = Invoke-BattleNetAgentCall -Base $agent.Base -Path '/agent' -Token $agent.Token -TimeoutSeconds 8
-        if ($check.Ok) { $session.SignedIn = $true }
-        else { $session.Error = if ([string]::IsNullOrWhiteSpace($check.Error)) { 'Battle.net is not answering yet.' } else { $check.Error } }
+        # The Agent answers only with the token Battle.net made for this run, and writes it
+        # into its own logs (Agent.<build>\Logs\Agent-*.log). The newest one is tried first,
+        # then the ones just before it: a token from an earlier run is refused with a 401,
+        # which used to read exactly like "not signed in" to a player who was signed in.
+        $candidates = [System.Collections.Generic.List[string]]::new()
+        if ($agent.Token) { $candidates.Add($agent.Token) }
+        foreach ($candidate in @(Get-BattleNetAgentTokenCandidates -AgentDirectory (Get-BattleNetAgentDirectory))) {
+            if (-not $candidates.Contains($candidate)) { $candidates.Add($candidate) }
+        }
+        $lastError = ''
+        foreach ($candidate in @($candidates | Select-Object -First 3)) {
+            $check = Invoke-BattleNetAgentCall -Base $agent.Base -Path '/agent' -Token $candidate -TimeoutSeconds 6
+            if ($check.Ok) { $session.SignedIn = $true; $lastError = ''; break }
+            if ([string]::IsNullOrWhiteSpace($lastError)) {
+                $lastError = if ([string]::IsNullOrWhiteSpace([string]$check.Error)) { 'Battle.net is not answering yet.' } else { [string]$check.Error }
+            }
+        }
+        if (-not $session.SignedIn) {
+            $session.Error = if ($candidates.Count -eq 0) { 'Battle.net has not written its session token yet.' } else { $lastError }
+        }
     } catch { $session.Error = $_.Exception.Message }
     return $session
 }
@@ -5890,8 +5964,10 @@ function Find-BattleNetSetupDownload {
         foreach ($file in @(Get-ChildItem -LiteralPath $folder -Filter 'Battle.net*Setup*.exe' -File -ErrorAction SilentlyContinue)) {
             if ($file.Length -lt 1MB) { continue }
             if ($file.LastWriteTimeUtc -lt $SinceUtc) { continue }
+            # Both browsers add to the name (Battle.net-Setup.exe.crdownload, .part), so the
+            # file only counts once neither of those is next to it.
             if (Test-Path -LiteralPath ($file.FullName + '.crdownload')) { continue }
-            if (Test-Path -LiteralPath ([IO.Path]::ChangeExtension($file.FullName, '.part'))) { continue }
+            if (Test-Path -LiteralPath ($file.FullName + '.part')) { continue }
             if ($null -eq $found -or $file.LastWriteTimeUtc -gt $found.LastWriteTimeUtc) { $found = $file }
         }
     }
@@ -5983,7 +6059,7 @@ function Start-BattleNetSetup {
         Write-Ok "Battle.net's setup is running ($Path). It asks for administrator rights, and Battle.net is started here as soon as it is installed."
     } catch {
         $result.Error = $_.Exception.Message
-        Write-Warn "Battle.net's setup could not be started: $($result.Error) Open $Path yourself."
+        Write-Warn "Battle.net's setup could not be started ($($result.Error)). Open $Path yourself."
     }
     return $result
 }
@@ -6316,7 +6392,7 @@ function Get-Bo4SetupSteps {
     $sessionDetail = if ($waiting) { 'Battle.net is being installed. Sign in there once it opens, then press Check again.' }
         elseif (-not $installed) { 'Install Battle.net first.' }
         elseif ($signedIn) { 'Battle.net is running and signed in. You can close this window later: keeping Battle.net open until the download is done is the only requirement.' }
-        elseif ($session.Running) { 'Battle.net is running but not signed in yet. Log in there, then press Check again. Keeping Battle.net open until it is done is the only requirement.' }
+        elseif ($session.Running) { 'Battle.net is running, but its Agent has not confirmed the sign-in yet. Log in there (and let the client finish any update), then press Check again. Keeping Battle.net open until it is done is the only requirement.' }
         else { 'Open Battle.net, update it and log in, then press Check again. Keeping Battle.net open until it is done is the only requirement.' }
     $steps.Add([pscustomobject]@{ Id = 'session'; Number = 3; Title = 'Battle.net updated and signed in'
         Detail = $sessionDetail

@@ -225,13 +225,16 @@ time, and the utility does each step itself:
    download page is opened and its `Battle.net-Setup.exe` is started from here as soon as
    it appears. That setup is watched in the background (a
    timer, never a frozen window: the panel says `Waiting` and offers no button to press
-   twice, and the log keeps working), so the `Battle.net.exe` it finds - its usual
-   folders, or wherever Windows records it - is started by itself once the setup closes.
+   twice, and the log keeps working), so the `Battle.net.exe` (or the 2.x client's
+   `Battle.net Launcher.exe`) it finds - its usual folders, or wherever Windows records it -
+   is started by itself once the setup closes.
    The panel then shows itself again with step 2 `Done`, so the sign-in in step 3 is the
    next thing to do instead of a search in the Start menu.
 3. **Battle.net updated and signed in** - asks Battle.net's own Agent (the local service
-   its Install button uses) whether the session is live; **Open Battle.net** when it is
-   not, then **Check again**.
+   its Install button uses) whether the session is live, with the token Battle.net writes
+   into its own log (a new one each run, and the newest few are tried, so a token from an
+   earlier run cannot make a signed-in client look signed out); **Open Battle.net** when it
+   is not, then **Check again**.
 4. **Where the game goes** - **Choose folder**, then pick the language Battle.net
    installs in (English (US) by default, and only the twelve languages Battle.net
    really serves Black Ops 4 in are offered). Every code is written the way Battle.net

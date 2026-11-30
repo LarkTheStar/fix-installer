@@ -1337,9 +1337,13 @@ Describe "Getting Battle.net's setup" {
         $folder = Join-Path $TestDrive 'bnet-downloads-partial'
         $null = New-Item -ItemType Directory -Path $folder -Force
         $partial = New-SetupFixture -Folder $folder -Name 'Battle.net-Setup.exe'
+        # Chrome and Edge add .crdownload, Firefox adds .part: both mean it is not whole yet.
         [IO.File]::WriteAllText($partial + '.crdownload', 'still coming')
         (Find-BattleNetSetupDownload -Folders @($folder)) | Should -Be ''
         Remove-Item -LiteralPath ($partial + '.crdownload') -Force
+        [IO.File]::WriteAllText($partial + '.part', 'still coming')
+        (Find-BattleNetSetupDownload -Folders @($folder)) | Should -Be ''
+        Remove-Item -LiteralPath ($partial + '.part') -Force
         (Find-BattleNetSetupDownload -Folders @($folder)) | Should -Be $partial
         # A 40 KB stub is not a 4.7 MB setup.
         $stub = Join-Path $folder 'Battle.net-Setup-stub.exe'
@@ -1507,5 +1511,81 @@ Describe 'Keeping a finished download offer while the panel is closed' {
         Invoke-Bo4Setup -Game (Get-CatalogGame -Id 'bo4')
         Should -Invoke Read-Host -Times 0
         Should -Invoke Install-GameClient -Times 0
+    }
+}
+Describe "Reading Battle.net's own files" {
+    # A current client writes Agent-<timestamp>.log inside Agent.<build>\Logs and leaves only
+    # the Switcher log in Agent\Logs. The session token is in the numbered folder's log, so a
+    # lookup that stops at Agent\Logs finds nothing - and the Agent answers 401 for a request
+    # without the token, which the panel then reported as "not signed in".
+    It 'reads the session token from Agent.<build>\Logs when Logs holds only the Switcher' {
+        $directory = Join-Path $TestDrive 'agent-nested'
+        $null = New-Item -ItemType Directory -Path (Join-Path $directory 'Logs') -Force
+        $null = New-Item -ItemType Directory -Path (Join-Path $directory 'Agent.9886\Logs') -Force
+        Set-Content -LiteralPath (Join-Path $directory 'Logs\Switcher-1.log') -Value 'no token here'
+        Set-Content -LiteralPath (Join-Path $directory 'Agent.9886\Logs\Agent-1.log') -Value '{ "authorization": "6404383529665933772", }'
+        Get-BattleNetAgentTokenFromFiles -AgentDirectory $directory | Should -Be '6404383529665933772'
+    }
+
+    It 'takes the newest token, not one an earlier run left' {
+        $directory = Join-Path $TestDrive 'agent-two-runs'
+        $null = New-Item -ItemType Directory -Path (Join-Path $directory 'Agent.9886\Logs') -Force
+        $older = Join-Path $directory 'Agent.9886\Logs\Agent-old.log'
+        $newer = Join-Path $directory 'Agent.9886\Logs\Agent-new.log'
+        Set-Content -LiteralPath $older -Value '"authorization": "16877400871293933471",'
+        Set-Content -LiteralPath $newer -Value '"authorization": "6404383529665933772",'
+        [IO.File]::SetLastWriteTimeUtc($older, [DateTime]::UtcNow.AddHours(-2))
+        [IO.File]::SetLastWriteTimeUtc($newer, [DateTime]::UtcNow)
+        Get-BattleNetAgentTokenFromFiles -AgentDirectory $directory | Should -Be '6404383529665933772'
+        # Both are offered, newest first, so a stale log cannot make a live Agent look
+        # signed out: the caller tries the next one instead of stopping at the 401.
+        $candidates = @(Get-BattleNetAgentTokenCandidates -AgentDirectory $directory)
+        $candidates[0] | Should -Be '6404383529665933772'
+        $candidates[1] | Should -Be '16877400871293933471'
+    }
+
+    It 'reads the port the Agent logged inside Agent.<build>\Logs' {
+        $directory = Join-Path $TestDrive 'agent-port-nested'
+        $null = New-Item -ItemType Directory -Path (Join-Path $directory 'Agent.9886\Logs') -Force
+        Set-Content -LiteralPath (Join-Path $directory 'Agent.9886\Logs\Agent-1.log') -Value '[I] listening on 127.0.0.1:58039'
+        Get-BattleNetAgentPortFromLog -LogDirectory $directory | Should -Be 58039
+    }
+
+    It 'counts a PC with only Battle.net Launcher.exe as having Battle.net' {
+        # The 2.x client's updater renames the old Battle.net.exe and redirects the
+        # shortcuts, so the uninstall entry points at a folder that holds the launcher only.
+        $folder = Join-Path $TestDrive 'BattleNetLauncherOnly'
+        $null = New-Item -ItemType Directory -Path $folder -Force
+        [IO.File]::WriteAllText((Join-Path $folder 'Battle.net Launcher.exe'), 'placeholder')
+        Mock Get-ItemProperty { [pscustomobject]@{ InstallLocation = $folder; DisplayIcon = '' } } `
+            -ParameterFilter { $LiteralPath -like '*Uninstall\Battle.net' }
+        (Get-BattleNetRegisteredExecutable) | Should -BeExactly (Join-Path $folder 'Battle.net Launcher.exe')
+    }
+
+    It 'confirms a signed-in client whose token is only in the numbered Agent log' {
+        $agent = Start-TestAgentServer -Token '6404383529665933772'
+        $directory = Join-Path $TestDrive 'agent-session-nested'
+        try {
+            $null = New-Item -ItemType Directory -Path (Join-Path $directory 'Agent.9886\Logs') -Force
+            Set-Content -LiteralPath (Join-Path $directory 'Agent.9886\Logs\Agent-1.log') -Value '"authorization": "6404383529665933772",'
+            Mock Test-BattleNetInstalled { $true }
+            Mock Get-BattleNetAgentDirectory { $directory }
+            # No token passed in: this is what the panel does - the token has to be found.
+            $session = Get-BattleNetSession -AgentBase $agent.Base
+            $session.Running | Should -BeTrue
+            $session.SignedIn | Should -BeTrue
+        } finally {
+            Stop-TestAgentServer $agent
+        }
+    }
+
+    It 'says the sign-in was not confirmed instead of claiming they are signed out' {
+        $game = Get-CatalogGame -Id 'bo4'
+        Mock Test-BattleNetInstalled { $true }
+        Mock Get-BattleNetSession { [pscustomobject]@{ Installed = $true; Executable = ''; Running = $true; SignedIn = $false; Base = ''; Error = 'Battle.net has not written its session token yet.' } }
+        $step = @(Get-Bo4SetupSteps -Game $game | Where-Object { $_.Id -eq 'session' })[0]
+        $step.Detail | Should -Match 'has not confirmed the sign-in'
+        $step.Detail | Should -Match 'press Check again'
+        @($step.Buttons | ForEach-Object { $_.Label }) -join '|' | Should -Be 'Open Battle.net|Check again'
     }
 }
