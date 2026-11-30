@@ -185,8 +185,8 @@ harnesses pass against the new build too: `dist/Check-LauncherSyncLog.ps1` **6/6
 | Earlier releases | `.3` (`sha256:7bc5c028…`), `.2` (`sha256:2f229684…`) and `.1` (`sha256:7c84c445…`), still published at their own tags |
 | Tags | `v1.1.4-codhq.1` … `v1.1.4-codhq.4` |
 | Installer `main` | code `038e28d` (fast-forwarded from `73cfd6d`), then this record's docs commits |
-| Installer `dev` | `a62f322` (Arya in the bot list, the launcher prompt recorded) |
-| Last green CI | release run `46500368467` (tag `v1.1.4-codhq.4`); installer Tests run `46500328631` on `dev`, both shells |
+| Installer `dev` | `0443a78` (Arya in the bot list, older lists refreshed, the launcher prompt recorded) |
+| Last green CI | release run `46500368467` (tag `v1.1.4-codhq.4`); installer Tests run `46502716625` on `dev` (`0443a78`), both shells, and Build exe run `46502716764` |
 
 ## Verification numbers, all from this work
 
@@ -419,6 +419,9 @@ Launcher" subtitle, because `@media (max-width: 1120px)` in `style.css` set
 `white-space: nowrap`, so the name and its subtitle stay at the top left at every size and the
 bar's links make room instead. Checked in the page at 1000, 1120 and 1400 px wide, and the bot
 list gained `Arya` (`bots.txt` now Lark_Star, Muhi, Rafie, Sharko, Slomo, xib, melly, Arya).
+Because a `.3` install already has the seven-name list, `Set-ShieldBotNames` recognises its own
+earlier lists (`Compare-ShieldBotNames` -> `current` / `ours` / `player`) and refreshes those,
+while a hand-edited file is still left alone; the BO4 file went 113 -> 114 tests with that case.
 
 Not verified: the dialog on screen inside the real window (the window was not launched on the
 desktop); the prompt's text and buttons are the dialog that already shipped in `.3`.
