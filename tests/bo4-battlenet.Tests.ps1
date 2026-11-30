@@ -317,11 +317,15 @@ Describe 'Queuing Black Ops 4 in Battle.net' {
             Mock Get-BattleNetAgent { New-TestAgent $agent }
             Mock Start-BattleNetGameWatch { throw 'a refused install must not be watched' }
             $message = ''
-            try { $null = Invoke-BattleNetInstall -Game (Get-CatalogGame -Id 'bo4') -GameFolder $folder } catch { $message = $_.Exception.Message }
+            $blocked = $null
+            try { $null = Invoke-BattleNetInstall -Game (Get-CatalogGame -Id 'bo4') -GameFolder $folder } catch { $message = $_.Exception.Message; $blocked = $_.Exception }
             $message | Should -Match 'half-finished'
             $message | Should -Match 'Uninstall'
             $message | Should -Match ([regex]::Escape($previous))
             $message | Should -Match 'Nothing was changed'
+            # Marked as a refusal to act on, so the window shows it as one message box
+            # instead of an ACTION FAILED stack trace.
+            [bool]$blocked.Data['CodhqBlocked'] | Should -BeTrue
             @(Get-AgentRequests $agent 'POST' '/install').Count | Should -Be 0
             @(Get-AgentRequests $agent 'POST' '/update/viper').Count | Should -Be 0
         } finally { Stop-TestAgentServer $agent }
@@ -339,10 +343,12 @@ Describe 'Queuing Black Ops 4 in Battle.net' {
             Mock Test-BattleNetInstalled { $true }
             Mock Get-BattleNetAgent { New-TestAgent $agent }
             $message = ''
-            try { $null = Invoke-BattleNetInstall -Game (Get-CatalogGame -Id 'bo4') -GameFolder $folder } catch { $message = $_.Exception.Message }
+            $blocked = $null
+            try { $null = Invoke-BattleNetInstall -Game (Get-CatalogGame -Id 'bo4') -GameFolder $folder } catch { $message = $_.Exception.Message; $blocked = $_.Exception }
             $message | Should -Match 'already has'
             $message | Should -Match 'Change folder'
             $message | Should -Match ([regex]::Escape($previous))
+            [bool]$blocked.Data['CodhqBlocked'] | Should -BeTrue
             @(Get-AgentRequests $agent 'POST' '/install').Count | Should -Be 0
         } finally { Stop-TestAgentServer $agent }
     }
@@ -695,9 +701,29 @@ Describe 'The panel actions move the rows on' {
         $agent = Start-TestAgentServer
         try {
             Mock Test-BattleNetInstalled { $true }
-            $session = Get-BattleNetSession -AgentBase $agent.Base -Token 'test-token'
+            # The Agent is up and Battle.net's client says the account connected.
+            $log = Join-Path $TestDrive 'client-signed-in.log'
+            Set-Content -LiteralPath $log -Value @('D [UnifiedAuth] {Main} UAuth: begin loading: https://account.battle.net/login/en/login.app?app=app',
+                                                    'I [BNLogin] {Main} Logged into Battle.net successfully. |bnet=1:0:5ae2f6f1')
+            $session = Get-BattleNetSession -AgentBase $agent.Base -Token 'test-token' -LoginLogPath $log
             $session.SignedIn | Should -BeTrue
             $session.Running | Should -BeTrue
+        } finally { Stop-TestAgentServer $agent }
+    }
+
+    It 'Check again keeps the session row To do while the client is on its log-in screen' {
+        # The Agent answers with its own token whether or not anyone is signed in, which is
+        # what used to turn step 3 Done under a player who was looking at the log-in screen.
+        $agent = Start-TestAgentServer
+        try {
+            Mock Test-BattleNetInstalled { $true }
+            $log = Join-Path $TestDrive 'client-at-login.log'
+            Set-Content -LiteralPath $log -Value @('D [UnifiedAuth] {Main} UAuth: browser state changed: Login',
+                                                    'D [UnifiedAuth] {Main} UAuth: begin loading: https://account.battle.net/login/en/login.app?app=app')
+            $session = Get-BattleNetSession -AgentBase $agent.Base -Token 'test-token' -LoginLogPath $log
+            $session.Running | Should -BeTrue
+            $session.SignedIn | Should -BeFalse
+            $session.Error | Should -Match 'log-in screen'
         } finally { Stop-TestAgentServer $agent }
     }
 
@@ -1641,8 +1667,11 @@ Describe "Reading Battle.net's own files" {
             Set-Content -LiteralPath (Join-Path $directory 'Agent.9886\Logs\Agent-1.log') -Value '"authorization": "6404383529665933772",'
             Mock Test-BattleNetInstalled { $true }
             Mock Get-BattleNetAgentDirectory { $directory }
+            # The client itself says the account connected (a live Agent alone says nothing).
+            $clientLog = Join-Path $TestDrive 'agent-session-nested-client.log'
+            Set-Content -LiteralPath $clientLog -Value 'I [BNLogin] {Main} Logged into Battle.net successfully. |bnet=1:0:5ae2f6f1'
             # No token passed in: this is what the panel does - the token has to be found.
-            $session = Get-BattleNetSession -AgentBase $agent.Base
+            $session = Get-BattleNetSession -AgentBase $agent.Base -LoginLogPath $clientLog
             $session.Running | Should -BeTrue
             $session.SignedIn | Should -BeTrue
         } finally {
@@ -1658,6 +1687,66 @@ Describe "Reading Battle.net's own files" {
         $step.Detail | Should -Match 'has not confirmed the sign-in'
         $step.Detail | Should -Match 'press Check again'
         @($step.Buttons | ForEach-Object { $_.Label }) -join '|' | Should -Be 'Open Battle.net|Check again'
+    }
+}
+
+Describe "Reading the sign-in from Battle.net's own log" {
+    # The Agent answers with its own token whether or not anyone is signed in, so a live
+    # Agent is not a sign-in. These lines are copied from a real Battle.net client log: the
+    # account connecting, and the log-in screen coming up.
+    It 'reads a signed-in client from the login line the client writes' {
+        $log = Join-Path $TestDrive 'client-login-in.log'
+        Set-Content -LiteralPath $log -Value @(
+            'D 2026-11-30 08:46:10.470106 [UnifiedAuth] {} UAuth: browser state changed: Login',
+            'D 2026-11-30 08:46:10.477684 [UnifiedAuth] {Main} UAuth: begin loading: https://account.battle.net/login/en/login.app?app=app',
+            'I 2026-11-30 08:46:46.821988 [BNLogin] {Main} Logged into Battle.net successfully. |bnet=1:0:5ae2f6f1|game=2:100417070:357d4934')
+        $state = Get-BattleNetClientLoginState -LogPath $log
+        $state.Known | Should -BeTrue
+        $state.SignedIn | Should -BeTrue
+        $state.LogPath | Should -Be $log
+    }
+
+    It 'reads the log-in screen again once the client goes back to it' {
+        $log = Join-Path $TestDrive 'client-login-out.log'
+        Set-Content -LiteralPath $log -Value @(
+            'I 2026-11-30 08:46:46.821988 [BNLogin] {Main} Logged into Battle.net successfully. |bnet=1:0:5ae2f6f1',
+            'D 2026-11-30 09:12:04.000000 [UnifiedAuth] {} UAuth: browser state changed: Login',
+            'D 2026-11-30 09:12:04.010000 [UnifiedAuth] {Main} UAuth: begin loading: https://account.battle.net/login/en/login.app?app=app')
+        $state = Get-BattleNetClientLoginState -LogPath $log
+        $state.Known | Should -BeTrue
+        $state.SignedIn | Should -BeFalse
+        $state.Detail | Should -Match 'log-in screen'
+    }
+
+    It 'says the client has not written a log instead of guessing' {
+        $state = Get-BattleNetClientLoginState -LogDirectory (Join-Path $TestDrive 'no-client-logs')
+        $state.Known | Should -BeFalse
+        $state.SignedIn | Should -BeFalse
+        $state.Detail | Should -Match 'not written its log'
+    }
+
+    It 'reads the newest client log of the folder' {
+        $directory = Join-Path $TestDrive 'client-logs'
+        $null = New-Item -ItemType Directory -Path $directory -Force
+        $old = Join-Path $directory 'battle.net-20261130T081000.000000.log'
+        Set-Content -LiteralPath $old -Value 'I [BNLogin] {Main} Logged into Battle.net successfully. |bnet=1:0:5ae2f6f1'
+        (Get-Item -LiteralPath $old).LastWriteTime = [DateTime]::Now.AddMinutes(-30)
+        $new = Join-Path $directory 'battle.net-20261130T090000.000000.log'
+        Set-Content -LiteralPath $new -Value 'D [UnifiedAuth] {Main} UAuth: browser state changed: Login'
+        @(Get-BattleNetClientLog -Directory $directory | ForEach-Object { $_.FullName }) -join '|' | Should -Be $new
+        (Get-BattleNetClientLoginState -LogDirectory $directory).SignedIn | Should -BeFalse
+    }
+}
+
+Describe 'Refusals the player has to act on' {
+    It 'marks a refusal so the window can show it as one message box' {
+        $refusal = New-BlockedError -Message 'Uninstall it in Battle.net first.'
+        $refusal -is [System.Exception] | Should -BeTrue
+        $refusal.Message | Should -Be 'Uninstall it in Battle.net first.'
+        (Test-BlockedError -Exception $refusal) | Should -BeTrue
+        # A bug is not marked: it still gets the ACTION FAILED block with its stack trace.
+        (Test-BlockedError -Exception (New-Object System.InvalidOperationException 'boom')) | Should -BeFalse
+        (Test-BlockedError -Exception $null) | Should -BeFalse
     }
 }
 
@@ -1695,6 +1784,7 @@ Describe 'Step 3 turning Done by itself' {
         $global:Bo4SetupPanel = $null
         $global:TestSignInRefresh = $null
         $global:TestSignInStarts = $null
+        $global:TestSignInSignedIn = $null
     }
 
     It 'asks the Agent by itself and refreshes the panel when the sign-in shows' {
@@ -1704,6 +1794,7 @@ Describe 'Step 3 turning Done by itself' {
             $steps[2].State | Should -Be 'To do'
             Mock Get-BattleNetAgent { New-TestAgent $agent }
             Mock Get-BattleNetAgentTokenCandidates { @('live-token') }
+            Mock Get-BattleNetClientLoginState { [pscustomobject]@{ Known = $true; SignedIn = $true; LogPath = ''; Detail = 'Battle.net is signed in.' } }
             Mock Update-Bo4SetupPanelAfterWait { $global:TestSignInRefresh = $true }
 
             $watch = Start-Bo4SignInWatch -Steps $steps
@@ -1723,6 +1814,7 @@ Describe 'Step 3 turning Done by itself' {
             $steps = New-SignedOutSteps
             Mock Get-BattleNetAgent { New-TestAgent $agent }
             Mock Get-BattleNetAgentTokenCandidates { @('stale-one', 'stale-two') }
+            Mock Get-BattleNetClientLoginState { [pscustomobject]@{ Known = $true; SignedIn = $true; LogPath = ''; Detail = 'Battle.net is signed in.' } }
             Mock Update-Bo4SetupPanelAfterWait { $global:TestSignInRefresh = $true }
 
             $null = Start-Bo4SignInWatch -Steps $steps
@@ -1732,6 +1824,35 @@ Describe 'Step 3 turning Done by itself' {
             $global:TestSignInRefresh | Should -BeNullOrEmpty
             # Both tokens were tried before it settled into waiting again.
             @(Get-AgentRequests $agent 'GET' '/agent').Count | Should -BeGreaterThan 0
+        } finally { Stop-TestAgentServer $agent }
+    }
+
+    It 'waits while the Agent answers but Battle.net is still on its log-in screen' {
+        # The bug this covers: the Agent answers with its own token before anyone signs in,
+        # which used to end the watch and turn step 3 Done under a signed-out player.
+        $agent = Start-TestAgentServer
+        try {
+            $steps = New-SignedOutSteps
+            Mock Get-BattleNetAgent { New-TestAgent $agent }
+            Mock Get-BattleNetAgentTokenCandidates { @('test-token') }
+            $global:TestSignInSignedIn = $false
+            Mock Get-BattleNetClientLoginState {
+                if ($global:TestSignInSignedIn) { return [pscustomobject]@{ Known = $true; SignedIn = $true; LogPath = ''; Detail = 'Battle.net is signed in.' } }
+                return [pscustomobject]@{ Known = $true; SignedIn = $false; LogPath = ''; Detail = 'Battle.net is still on its log-in screen.' }
+            }
+            Mock Update-Bo4SetupPanelAfterWait { $global:TestSignInRefresh = $true }
+
+            $null = Start-Bo4SignInWatch -Steps $steps
+            $null = Wait-SignInWatch -Ticks 8
+            $global:Bo4SignInWatch | Should -Not -BeNullOrEmpty
+            $global:TestSignInRefresh | Should -BeNullOrEmpty
+            @(Get-AgentRequests $agent 'GET' '/agent').Count | Should -BeGreaterThan 0
+
+            # Signing in shows in the client's log, and that is when the row turns Done.
+            $global:TestSignInSignedIn = $true
+            $null = Wait-SignInWatch
+            $global:Bo4SignInWatch | Should -BeNullOrEmpty
+            $global:TestSignInRefresh | Should -BeTrue
         } finally { Stop-TestAgentServer $agent }
     }
 

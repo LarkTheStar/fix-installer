@@ -231,10 +231,13 @@ time, and the utility does each step itself:
    The panel then shows itself again with step 2 `Done`, so the sign-in in step 3 is the
    next thing to do instead of a search in the Start menu.
 3. **Battle.net updated and signed in** - asks Battle.net's own Agent (the local service
-   its Install button uses) whether the session is live, with the token Battle.net writes
-   into its own log (a new one each run, and the newest few are tried, so a token from an
-   earlier run cannot make a signed-in client look signed out). **Open Battle.net** when it
-   is not: while the panel is open, the row asks the Agent by itself every few seconds (a
+   its Install button uses) whether it is running, with the token Battle.net writes into
+   its own log (a new one each run, and the newest few are tried, so a token from an earlier
+   run cannot make a signed-in client look signed out). A running Agent is not a sign-in -
+   it answers before anyone logs in - so the sign-in itself is read from Battle.net's client
+   log: the row turns `Done` only once the client records that the account connected, and
+   goes back to `To do` if it is left on the log-in screen. **Open Battle.net** when it
+   is not: while the panel is open, the row asks by itself every few seconds (a
    timer, like the other waits, so the window stays usable) and turns `Done` the moment you
    sign in - **Check again** stays there for a one-press check.
 4. **Where the game goes** - **Choose folder**, then pick the language Battle.net
@@ -253,7 +256,8 @@ time, and the utility does each step itself:
    there is what makes the client show Update and ignore a new install, so that is refused
    with the one action that clears it (Uninstall for the game in Battle.net) instead of
    sitting at 0%, and a game Battle.net already has installed elsewhere is pointed at
-   (**Change folder**) instead of a second copy.
+   (**Change folder**) instead of a second copy. Those two refusals come up as one message
+   box with the action to take, and the same line in the log - not as a stack trace.
 6. **Project BO4 client** - **Install Project BO4 (Shield)** backs up your
    `BlackOps4.exe` and `LPC` files, puts the build the client supports in place and
    downloads Shield's client files (about 2.2 GB). Once Battle.net has finished the

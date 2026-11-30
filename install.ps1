@@ -5494,13 +5494,58 @@ function Get-BattleNetAgentToken {
     param([string]$Base = '', [string]$AgentDirectory = '')
     if (-not $AgentDirectory) { $AgentDirectory = Get-BattleNetAgentDirectory }
     if ($Base) {
-        $call = Invoke-BattleNetAgentCall -Base $Base -Path '/agent' -TimeoutSeconds 10
+        # Two seconds, not ten: a client that has only just been started is not answering
+        # yet, and the token is already in its files, so waiting here only holds the panel
+        # (it is read from the files below the moment this gives up).
+        $call = Invoke-BattleNetAgentCall -Base $Base -Path '/agent' -TimeoutSeconds 2
         if ($call.Ok -and $null -ne $call.Data -and $null -ne $call.Data.PSObject.Properties['authorization']) {
             $token = [string]$call.Data.authorization
             if ($token) { return $token }
         }
     }
     return (Get-BattleNetAgentTokenFromFiles -AgentDirectory $AgentDirectory)
+}
+
+function Get-BattleNetClientLogDirectory { return (Join-Path (Join-Path $env:LOCALAPPDATA 'Battle.net') 'Logs') }
+
+# The newest battle.net-*.log: the client writes a new one every time it is started, so the
+# newest is what the client running now has said.
+function Get-BattleNetClientLog {
+    param([string]$Directory = '')
+    if (-not $Directory) { $Directory = Get-BattleNetClientLogDirectory }
+    if (-not (Test-Path -LiteralPath $Directory -PathType Container)) { return $null }
+    return @(Get-ChildItem -LiteralPath $Directory -Filter 'battle.net-*.log' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1) | Select-Object -First 1
+}
+
+# Is the player signed in, as Battle.net's client itself records it? The Agent answers with
+# its own token whether or not anyone is signed in, so a live Agent says nothing about the
+# account, and reading it as "signed in" told players who were looking at the log-in screen
+# that they were done. The client's log is what tells the two apart: it writes "Logged into
+# Battle.net successfully" when the account connects, and a log-in page load ("browser state
+# changed: Login", "begin loading: .../login/...") while that page is up; whichever it wrote
+# last is the state now, so signing out (or being signed out) reads as signed out again.
+function Get-BattleNetClientLoginState {
+    param([string]$LogPath = '', [string]$LogDirectory = '', [int]$TailLines = 4000)
+    $state = [pscustomobject]@{ Known = $false; SignedIn = $false; LogPath = ''; Detail = '' }
+    $log = $null
+    if ($LogPath) { if (Test-Path -LiteralPath $LogPath -PathType Leaf) { $log = Get-Item -LiteralPath $LogPath } }
+    else { $log = Get-BattleNetClientLog -Directory $LogDirectory }
+    if ($null -eq $log) { $state.Detail = 'Battle.net has not written its log yet.'; return $state }
+    $state.LogPath = [string]$log.FullName
+    $lines = @(Get-Content -LiteralPath $log.FullName -Tail ([Math]::Max(50, $TailLines)) -ErrorAction SilentlyContinue)
+    $signedInAt = -1
+    $signedOutAt = -1
+    for ($index = 0; $index -lt $lines.Count; $index++) {
+        $line = [string]$lines[$index]
+        if ($line -match '(?i)\[BNLogin\].*Logged into Battle\.net successfully') { $signedInAt = $index; continue }
+        if ($line -match '(?i)\[BNLogin\].*(logged out|signed out)') { $signedOutAt = $index; continue }
+        if ($line -match '(?i)UAuth: (browser state changed: Login$|begin loading: https://account\.battle\.net/login)') { $signedOutAt = $index }
+    }
+    if ($signedInAt -lt 0 -and $signedOutAt -lt 0) { $state.Detail = 'Battle.net has not said whether it is signed in yet.'; return $state }
+    $state.Known = $true
+    $state.SignedIn = ($signedInAt -gt $signedOutAt)
+    $state.Detail = if ($state.SignedIn) { 'Battle.net is signed in.' } else { 'Battle.net is still on its log-in screen.' }
+    return $state
 }
 
 # Attaches to the Agent Battle.net already runs, or starts one with the switch Battle.net
@@ -5537,7 +5582,7 @@ function Get-BattleNetAgent {
 
 # What the setup panel asks: is Battle.net installed, is it running, is it signed in.
 function Get-BattleNetSession {
-    param([string]$AgentBase = '', [string]$Token = '')
+    param([string]$AgentBase = '', [string]$Token = '', [string]$LoginLogDirectory = '', [string]$LoginLogPath = '')
     $session = [pscustomobject]@{ Installed = $false; Executable = ''; Running = $false; SignedIn = $false; Base = ''; Error = '' }
     $session.Executable = Get-BattleNetExecutable
     $session.Installed = Test-BattleNetInstalled
@@ -5551,21 +5596,41 @@ function Get-BattleNetSession {
         # into its own logs (Agent.<build>\Logs\Agent-*.log). The newest one is tried first,
         # then the ones just before it: a token from an earlier run is refused with a 401,
         # which used to read exactly like "not signed in" to a player who was signed in.
-        $candidates = [System.Collections.Generic.List[string]]::new()
-        if ($agent.Token) { $candidates.Add($agent.Token) }
-        foreach ($candidate in @(Get-BattleNetAgentTokenCandidates -AgentDirectory (Get-BattleNetAgentDirectory))) {
-            if (-not $candidates.Contains($candidate)) { $candidates.Add($candidate) }
-        }
+        # The files are only read when that first token is refused, and each try is short:
+        # a client that has just been started would otherwise hold the panel for the whole
+        # time every token takes to time out.
+        $tokens = [System.Collections.Generic.List[string]]::new()
+        if ($agent.Token) { $tokens.Add([string]$agent.Token) }
         $lastError = ''
-        foreach ($candidate in @($candidates | Select-Object -First 3)) {
-            $check = Invoke-BattleNetAgentCall -Base $agent.Base -Path '/agent' -Token $candidate -TimeoutSeconds 6
-            if ($check.Ok) { $session.SignedIn = $true; $lastError = ''; break }
+        $attempt = 0
+        $agentAnswered = $false
+        while ($attempt -lt 3) {
+            if ($attempt -ge $tokens.Count) {
+                $added = 0
+                foreach ($candidate in @(Get-BattleNetAgentTokenCandidates -AgentDirectory (Get-BattleNetAgentDirectory))) {
+                    if ($tokens.Count -ge 3) { break }
+                    if (-not $tokens.Contains([string]$candidate)) { $tokens.Add([string]$candidate); $added++ }
+                }
+                if ($added -eq 0) { break }
+            }
+            $check = Invoke-BattleNetAgentCall -Base $agent.Base -Path '/agent' -Token ([string]$tokens[$attempt]) -TimeoutSeconds 2
+            if ($check.Ok) { $agentAnswered = $true; break }
             if ([string]::IsNullOrWhiteSpace($lastError)) {
                 $lastError = if ([string]::IsNullOrWhiteSpace([string]$check.Error)) { 'Battle.net is not answering yet.' } else { [string]$check.Error }
             }
+            # Only a refused token is worth another one: an Agent that has not started
+            # answering yet would only time out again.
+            if ([int]$check.Status -notin @(401, 403)) { break }
+            $attempt++
         }
-        if (-not $session.SignedIn) {
-            $session.Error = if ($candidates.Count -eq 0) { 'Battle.net has not written its session token yet.' } else { $lastError }
+        # A live Agent is not a signed-in player: the client's own log says whether the
+        # account connected, so the log-in screen is never reported as signed in.
+        $login = Get-BattleNetClientLoginState -LogPath $LoginLogPath -LogDirectory $LoginLogDirectory
+        $session.SignedIn = ($agentAnswered -and $login.SignedIn)
+        if (-not $agentAnswered) {
+            $session.Error = if ($tokens.Count -eq 0) { 'Battle.net has not written its session token yet.' } else { $lastError }
+        } elseif (-not $login.SignedIn) {
+            $session.Error = $login.Detail
         }
     } catch { $session.Error = $_.Exception.Message }
     return $session
@@ -5984,6 +6049,11 @@ function Update-Bo4SignInWatch {
     if ($null -eq $call) { return }
     $Watch.Poll = $null
     if ($call.Ok) {
+        # An Agent that answers is not a sign-in: it runs whether or not the player is signed
+        # in. The client's own log has to show the account connected, which it does the moment
+        # the sign-in goes through, so the row still turns Done by itself - just not early.
+        $login = Get-BattleNetClientLoginState
+        if (-not $login.SignedIn) { return }
         Stop-Bo4SignInWatch
         Write-Ok 'Battle.net is running and signed in.'
         Update-Bo4SetupPanelAfterWait
@@ -6053,14 +6123,14 @@ function Invoke-BattleNetInstall {
         $recorded = Get-ComparableFolder $product.InstallDir
         if ($recorded -and $recorded -ne $folder) {
             if ($product.Installed -and (Test-CatalogGameFolder -Game $Game -Folder $recorded)) {
-                throw "Battle.net already has $($Game.Name) installed in $recorded. Use that folder (Change folder) instead of installing a second copy. Nothing was changed."
+                throw (New-BlockedError "Battle.net already has $($Game.Name) installed in $recorded. Use that folder (Change folder) instead of installing a second copy. Nothing was changed.")
             }
             $leftovers = @()
             if (Test-Path -LiteralPath $recorded -PathType Container) {
                 $leftovers = @(Get-ChildItem -LiteralPath $recorded -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '.codhq-*' })
             }
             if ($leftovers.Count -gt 0) {
-                throw "Battle.net already has a half-finished $($Game.Name) install in $recorded (Battle.net shows it as Update), so a new install cannot start. Open Battle.net, right-click $($Game.Name), choose Uninstall, then press Install Black Ops 4 again. Nothing was changed."
+                throw (New-BlockedError "Battle.net already has a half-finished $($Game.Name) install in $recorded (Battle.net shows it as Update), so a new install cannot start. Open Battle.net, right-click $($Game.Name), choose Uninstall, then press Install Black Ops 4 again. Nothing was changed.")
             }
         }
     }
@@ -6550,7 +6620,7 @@ function Get-Bo4SetupSteps {
     $sessionDetail = if ($waiting) { 'Battle.net is being installed. Sign in there once it opens: this row turns Done by itself as soon as the sign-in shows.' }
         elseif (-not $installed) { 'Install Battle.net first.' }
         elseif ($signedIn) { 'Battle.net is running and signed in. You can close this window later: keeping Battle.net open until the download is done is the only requirement.' }
-        elseif ($session.Running) { 'Battle.net is running, but its Agent has not confirmed the sign-in yet. Log in there (and let the client finish any update): this panel asks by itself every few seconds and turns Done as soon as the sign-in shows, or press Check again. Keeping Battle.net open until it is done is the only requirement.' }
+        elseif ($session.Running) { 'Battle.net is running, but it has not confirmed the sign-in yet. Log in there (and let the client finish any update): this panel asks by itself every few seconds and turns Done as soon as the sign-in shows, or press Check again. Keeping Battle.net open until it is done is the only requirement.' }
         else { 'Open Battle.net, update it and log in: this panel asks by itself every few seconds and turns Done as soon as the sign-in shows, or press Check again. Keeping Battle.net open until it is done is the only requirement.' }
     $steps.Add([pscustomobject]@{ Id = 'session'; Number = 3; Title = 'Battle.net updated and signed in'
         Detail = $sessionDetail
@@ -9732,6 +9802,37 @@ $window.Add_Closing({
     }
 })
 
+# A refusal the player has to act on outside this utility (Uninstall a half-finished game in
+# Battle.net, use the folder Battle.net already has it in) carries this mark, so Run-Action
+# can show it as one message box instead of a stack trace.
+function New-BlockedError {
+    param([Parameter(Mandatory)][string]$Message)
+    $exception = New-Object System.InvalidOperationException $Message
+    $exception.Data['CodhqBlocked'] = $true
+    return $exception
+}
+
+# One message box for a refusal, over the main window when there is one. A console run (no
+# window) keeps the message in the log only.
+function Show-ActionErrorPopup {
+    param([Parameter(Mandatory)][string]$Message, [string]$Title = 'Call of Duty HQ Setup Utility')
+    try {
+        $owner = $global:MainWindow
+        if ($owner -is [System.Windows.Window] -and $owner.IsVisible) {
+            [void][System.Windows.MessageBox]::Show($owner, $Message, $Title, [System.Windows.MessageBoxButton]::OK, [System.Windows.MessageBoxImage]::Warning)
+        } else {
+            [void][System.Windows.MessageBox]::Show($Message, $Title, [System.Windows.MessageBoxButton]::OK, [System.Windows.MessageBoxImage]::Warning)
+        }
+    } catch { }
+}
+
+# Is this exception a refusal the player has to act on (see New-BlockedError)?
+function Test-BlockedError {
+    param($Exception)
+    if ($null -eq $Exception -or $null -eq $Exception.Data) { return $false }
+    return [bool]$Exception.Data['CodhqBlocked']
+}
+
 function Run-Action {
     # -Arguments is splatted into the action block, so a caller never has to build
     # a closure to pass a value (closures cannot see the script's own functions).
@@ -9775,6 +9876,13 @@ function Run-Action {
             Add-LogEntry -Text '' -Color '#FFD700'
             Add-LogEntry -Text ('[CANCEL] ' + $_.Exception.Message) -Color '#FFD700'
             Add-LogEntry -Text '' -Color '#FFD700'
+        } elseif (Test-BlockedError -Exception $_.Exception) {
+            # A refusal the player can act on: the same sentence in the log, and one message
+            # box with it, so nothing has to be read out of a stack trace to know what to do.
+            $actionFailed = $true
+            Add-LogEntry -Text '' -Color '#FFD700'
+            Add-LogEntry -Text ('[WARN] ' + $_.Exception.Message) -Color '#FFD700'
+            Show-ActionErrorPopup -Message $_.Exception.Message
         } else {
             # Reproduce the full console error block, plus the call stack a console
             # would not show, instead of only the bare exception message.
