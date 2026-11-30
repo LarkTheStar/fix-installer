@@ -2245,6 +2245,13 @@ Describe "Shield's own download and the client's settings" {
         $line | Should -Match '2 minute\(s\) left'
     }
 
+    It 'shows a known zero as 0 B instead of a gap' {
+        # the launcher writes its parts late, so the first seconds are 0 of the total
+        $line = Format-ShieldProgress -Phase 'downloading' -Done 0 -Total 259624824
+        $line | Should -Match '^Shield: downloading 0% - 0 B of 247[.,]6 MB$'
+        $line | Should -Not -Match '  '
+    }
+
     It 'claims no speed or time left it has not measured' {
         $line = Format-ShieldProgress -Phase 'downloading' -Done 1572864 -Total 2358705162
         $line | Should -Match '1[.,]50 MB of 2[.,]20 GB'

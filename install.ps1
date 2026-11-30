@@ -5132,7 +5132,10 @@ function Format-ShieldProgress {
             $parts = [System.Collections.Generic.List[string]]::new()
             if ($Total -gt 0) {
                 $parts.Add(('{0:0.#}%' -f ([double]$Done / [double]$Total * 100)))
-                $parts.Add(('{0} of {1}' -f (Format-BattleNetSize $Done), (Format-BattleNetSize $Total)))
+                # Format-BattleNetSize leaves 0 empty (it reads as "unknown" elsewhere),
+                # but here 0 is known: the first parts have not landed yet.
+                $doneSize = if ($Done -gt 0) { Format-BattleNetSize $Done } else { '0 B' }
+                $parts.Add(('{0} of {1}' -f $doneSize, (Format-BattleNetSize $Total)))
             } elseif ($Done -gt 0) {
                 $parts.Add((Format-BattleNetSize $Done))
             }

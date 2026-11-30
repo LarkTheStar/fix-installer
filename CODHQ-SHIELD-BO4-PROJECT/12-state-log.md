@@ -506,6 +506,41 @@ port. Everything above is a real WebView2 window, and the clicks are devtools in
 than a hand on the mouse. No source change was needed, so nothing was rebuilt or republished for
 this check.
 
+## The download tracker and Play Client, checked on this PC
+
+The installer's own `Invoke-ShieldContentSync` was run against `D:\bo4_game_files` with Target
+Range's two files moved out (195,989,368 + 63,635,456 bytes), so Shield's launcher really had
+247.6 MB to fetch; `--check` agreed before the run (`component mp_targetrange missing download
+259624824`, `ready 0`). `dist/Test-ShieldTracker.ps1` loads install.ps1 through
+`tests\Import-InstallScript.ps1` and gives the download the window's own log control (a WPF
+`RichTextBox` plus `$global:LogEntries`), recording every `Add-LogEntry` / `Set-LogEntryText` /
+`Move-LogEntryToEnd` / `Write-Progress` call.
+
+First run exposed a real text defect: with nothing downloaded yet the line read
+`Shield: downloading 0% -  of 247.6 MB`, because `Format-BattleNetSize` returns an empty string for
+0 (it means "unknown" elsewhere, but here 0 is known). `Format-ShieldProgress` now writes `0 B` for
+a known zero, with a Pester case (`shows a known zero as 0 B instead of a gap`).
+
+Second run, after the fix: one `Add-LogEntry`, 17 `Set-LogEntryText` calls on that same line (4
+distinct texts: `0% - 0 B of 247.6 MB`, `75.5% - 186.9 MB of 247.6 MB - 36.5 MB/s - under a minute
+left`, `36.7 MB/s`, then `installing 2 file(s) ...`), no `Move-LogEntryToEnd` (nothing else was
+written in between), 17 `Write-Progress` calls moving 0 -> 75 -> 100 and one `-Completed`, and the
+log held exactly one entry when the run ended. `sync ok`, 19 s, and both files came back with the
+hashes they had before (`df576253...` for `mp_targetrange.ff`, `627e315d...` for
+`mp_targetrange.xpak`), with `project-bo4/temp/launcher_dl` emptied afterwards.
+The percentage sits at 0 for the first ~10 s because the launcher writes a part into
+`launcher_dl` only when it is complete: with two files those were one 187 MB part and one 63 MB
+part, so the bar moved in two steps. A full 61-file sync arrives in many smaller steps.
+
+Play Client, in the `.6` window (`1.1.4-codhq.6`, `Play Client` enabled, `Game files up to date`):
+a real click started `D:\bo4_game_files\BlackOps4.exe` (PID 32532, `03:02:49`, window
+`Call of Dutyr: Black Ops 4`, 887 MB after 20 s) and `project-bo4.log` then showed the client
+loading (`[pmem]` pools, `[ PLATFORM ]: language 'en_',` at 03:04:17); the launcher's toast read
+`Game started.` and the dock went back to idle with every button enabled. Game and launcher were
+closed again afterwards. This PC's setup utility was rebuilt with the tracker fix:
+`dist/CodHQ-Setup.exe`, 735,744 bytes, `sha256:ab46be920d709304646e3f0dd0f6da146c496a00d4677f6d8ead696136d3c063`,
+and the packaged script carries the new `doneSize` line.
+
 ## Current status — the last word
 
 Everything above is a chronological entry; where an earlier entry says the exe reports
