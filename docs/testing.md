@@ -63,10 +63,10 @@ Order, from the least to the most involved:
 **Black Ops 4 (Battle.net).** The card never looks in Steam: a folder holding
 `BlackOps4.exe` is the game, and a folder without it shows **Set up Black Ops 4** with
 Project BO4 greyed out (a client is never run into an empty folder). The panel is the
-install guide: Battle.net missing -> **Install Battle.net** (Battle.net's own installer
-address, which hands out `Battle.net-Setup.exe` directly instead of a download page, after
-which the utility watches for the setup without blocking the window and starts Battle.net
-itself once the setup has closed)
+install guide: Battle.net missing -> **Install Battle.net** (downloads Battle.net's own setup
+from its installer address and runs it, or runs one already in Downloads, or opens the
+download page when it cannot fetch it, after which the utility watches for the setup without
+blocking the window and starts Battle.net itself once the setup has closed)
 and **Check again** once it is installed; installed but closed or signed out -> **Open
 Battle.net** and **Check again**; then **Choose folder**, **Install Black Ops 4**
 (product `viper`, the language picked in step 4, `enUS` by default, sent to Battle.net's Agent - Battle.net downloads the
@@ -78,6 +78,10 @@ covered by `tests\bo4-battlenet.Tests.ps1`: the panel window itself is built and
 rows clicked in all three states (Battle.net missing, signed out, ready), the step-2 watch
 starts without blocking (it is a timer, timed in the test), cannot be started twice, waits
 for the setup to close, never opens a second Battle.net and ends cleanly on its timeout, the
+setup download and its Blizzard signature gate (an unsigned file is never run, partial
+downloads are skipped, a setup already in Downloads is used, one that appears later is
+started once by the wait), a client offer that survives a panel closed when the download
+finished, the
 step-5 download watch starts without blocking, writes its percentage into that row, never
 waits inside a tick even against an Agent that does not answer, queues the game once, ends
 complete / handed over / timed out, offers the Project BO4 client by itself only after a

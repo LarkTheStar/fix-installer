@@ -25,11 +25,21 @@ step turns `Done` as soon as it is true.
 | Step | What it does | Its button |
 | --- | --- | --- |
 | 1. Get the tool | Nothing to download: this utility is the tool. | - |
-| 2. Battle.net installed | Finds `Battle.net.exe` in its usual folders and wherever Windows records it (the uninstall entry and Battle.net's own key), so an install on another drive counts. A leftover key without the executable does not. | **Install Battle.net** opens Battle.net's own installer (`https://downloader.battle.net/download/getInstallerForGame?os=win&gameProgram=BATTLENET_APP&version=Live`, which answers with `Battle.net-Setup.exe` itself), then watches for up to 15 minutes for that setup to put Battle.net on the PC and starts the `Battle.net.exe` it found, wherever it was installed. The watch is a timer, not a wait: the window keeps painting and taking clicks, the row reads `Waiting` with no button, and the panel refreshes itself when it ends |
+| 2. Battle.net installed | Finds `Battle.net.exe` in its usual folders and wherever Windows records it (the uninstall entry and Battle.net's own key), so an install on another drive counts. A leftover key without the executable does not. | **Install Battle.net** downloads Battle.net's own setup (`https://downloader.battle.net/download/getInstallerForGame?os=win&gameProgram=BATTLENET_APP&version=Live`, which answers with `Battle.net-Setup.exe` itself, about 4.7 MB) and runs it - a browser only saves that file, it never runs it, which left the panel waiting on a file nobody had started. Only a file with a valid Blizzard signature is run; a copy already in Downloads is used instead when there is one, and if the download fails the download page is opened and its setup started from here as soon as it lands. Then it watches for up to 15 minutes for that setup to put Battle.net on the PC and starts the `Battle.net.exe` it found, wherever it was installed. The watch is a timer, not a wait: the window keeps painting and taking clicks, the row reads `Waiting` with no button, and the panel refreshes itself when it ends |
 | 3. Battle.net updated and signed in | Asks Battle.net's Agent for the session. | **Open Battle.net**, **Check again** |
 | 4. Where the game goes | The folder Battle.net installs into, and the language Battle.net installs in (English (US) by default; the twelve languages Battle.net serves this game in can be picked). | **Choose folder**, language list |
-| 5. Start the install | Queues the game in Battle.net and follows the progress: while it downloads, the row reads `Waiting` with the percentage in its text, and it turns `Done` by itself when Battle.net has finished, which is also when the client is offered. | **Install Black Ops 4** |
+| 5. Start the install | Queues the game in Battle.net and follows the progress: while it downloads, the row reads `Waiting` with the percentage in its text, and it turns `Done` by itself when Battle.net has finished, which is also when the client is offered - closing the panel does not lose that offer: a download that finishes with no panel open is asked about the next time `Set up Black Ops 4` is opened, before the panel is shown. | **Install Black Ops 4** |
 | 6. Project BO4 client | Shield's files, on top of the finished game. Asked by itself once step 5 has finished downloading (the same question this button asks); a `no` leaves the button there. | **Install Project BO4 (Shield)** |
+
+The setup is fetched and started by the utility (`Save-BattleNetSetup`, `Start-BattleNetSetup`),
+never downloaded by silent proxy: `Resolve-BattleNetSetup` prefers a `Battle.net-Setup.exe`
+written in the last half hour in the user's Downloads folder (a browser download is skipped
+while its `.crdownload`/`.part` companion is still there, and anything under a megabyte is a
+stub), otherwise it downloads the installer to `%TEMP%\codhq-battle-net`. Either file is run
+only when `Get-AuthenticodeSignature` says `Valid` with Blizzard in the signer, so a truncated
+download or a page saved as `.exe` is never executed. While the wait runs, a setup that turns
+up in Downloads later is started once by the wait itself (`SetupPath` remembers it), and a
+setup that is already running is never started a second time.
 
 While step 2 waits, `Set up Black Ops 4` stays usable: the row reads `Waiting` and has no
 Install button, so a second watch cannot be started. The log says when the watch began and,
@@ -69,13 +79,13 @@ tool: close Battle.net, delete the files in
 `https://downloader.battle.net/download/getInstallerForGame?os=win&gameProgram=BATTLENET_APP&version=Live`
 (`Get-BattleNetInstallerUrl`). It answers with a `302` to the current live installer
 (`/download/installer/win/<version>/Battle.net-Setup.exe`, served as
-`application/x-msdos-program`), so the browser saves `Battle.net-Setup.exe` straight away
-instead of opening a page that starts the same download a moment later: one step fewer, and
-nothing to click through. Nothing in the address depends on a country, a language or an
-account, and `version=Live` is the channel Battle.net keeps current, so everyone gets the
-latest Battle.net; the setup asks for the language itself. The older page
-(`https://download.battle.net/en-us/?platform=windows`) still works and is what this
-address replaces.
+`application/x-msdos-program`). `Save-BattleNetSetup` downloads that file itself and
+`Start-BattleNetSetup` runs it, instead of leaving a browser to save it: a browser only
+saves an installer, and the panel then waited for a setup nobody had started. Nothing in the
+address depends on a country, a language or an account, and `version=Live` is the channel
+Battle.net keeps current, so everyone gets the latest Battle.net; the setup asks for the
+language itself. The older page (`https://download.battle.net/en-us/?platform=windows`) still
+works and is only the fallback, opened when the download cannot happen here.
 
 ## How the install works
 
@@ -172,7 +182,12 @@ itself.
 the exact bodies (`viper`, the picked language in all three fields, `monitor_pid`), the token from
 `/agent` and from `Agent.dat`/logs, the port from a listener and from a log, Battle.net
 taking the install over, an Agent error code, an occupied folder, Battle.net missing, the
-card's greyed-out client, and the panel's step states. Both watches are timed in the tests:
+card's greyed-out client, and the panel's step states. The setup download is covered without the network (`Invoke-ResumableDownload` mocked):
+the newest complete `Battle.net-Setup.exe` is found (partials, stubs and old copies are not),
+`Get-AuthenticodeSignature` must say `Valid` with Blizzard in the signer before anything runs,
+an unsigned file is refused, and the wait starts a setup that lands in Downloads once. A
+finished download keeps its client offer even when no panel was open, and opening the panel
+asks before it is shown. Both watches are timed in the tests:
 the call that starts one returns in well under two seconds while its state is still
 `Waiting`/`Watching`, and a tick against an Agent that never answers still returns at once.
 Nothing in the suite touches Battle.net or the registry.

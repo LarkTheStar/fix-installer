@@ -840,6 +840,12 @@ Describe 'Installing Battle.net from step 2' {
         Stop-BattleNetClientWait
     }
 
+    # These tests are about the wait, not about finding or fetching the setup: every press
+    # below says "nothing to download here", which is the route that opens the download page.
+    BeforeEach {
+        Mock Resolve-BattleNetSetup { '' }
+    }
+
     It 'starts Battle.net from wherever the setup put it' {
         $exe = Join-Path $TestDrive 'BattleNetAuto\Battle.net.exe'
         $null = New-Item -ItemType Directory -Path (Split-Path -Parent $exe) -Force
@@ -1291,5 +1297,215 @@ Describe 'Offering the Project BO4 client after the download' {
         Should -Invoke Install-GameClient -Times 1 -Exactly
         # The offer is one-shot: the flag is spent by the question.
         $global:Bo4SetupOfferClient | Should -BeFalse
+    }
+}
+Describe "Getting Battle.net's setup" {
+    # A browser only saves an installer, so step 2 used to wait on a file nobody had run. The
+    # utility now fetches Battle.net's own setup (after checking it is Blizzard's), or uses a
+    # copy already in Downloads, and runs it - and still picks up a setup the player starts.
+    BeforeAll {
+        Add-Type -AssemblyName WindowsBase
+
+        function New-SetupFixture {
+            param([string]$Folder, [string]$Name = 'Battle.net-Setup.exe', [int]$Megabytes = 2)
+            $null = New-Item -ItemType Directory -Path $Folder -Force
+            $path = Join-Path $Folder $Name
+            [IO.File]::WriteAllBytes($path, (New-Object byte[] ($Megabytes * 1MB)))
+            return $path
+        }
+    }
+
+    AfterEach {
+        Stop-BattleNetClientWait
+        Stop-BattleNetGameWatch
+    }
+
+    It 'finds the newest complete setup a browser left in Downloads' {
+        $folder = Join-Path $TestDrive 'bnet-downloads'
+        $null = New-Item -ItemType Directory -Path $folder -Force
+        $older = New-SetupFixture -Folder $folder -Name 'Battle.net-Setup.exe'
+        [IO.File]::SetLastWriteTimeUtc($older, [DateTime]::UtcNow.AddHours(-3))
+        $newer = New-SetupFixture -Folder $folder -Name 'Battle.net-Setup (1).exe'
+        [IO.File]::SetLastWriteTimeUtc($newer, [DateTime]::UtcNow)
+        (Find-BattleNetSetupDownload -Folders @($folder)) | Should -Be $newer
+        # Only a recent one counts when the wait is looking for what just arrived.
+        (Find-BattleNetSetupDownload -Folders @($folder) -SinceUtc ([DateTime]::UtcNow.AddHours(-1))) | Should -Be $newer
+        (Find-BattleNetSetupDownload -Folders @($folder) -SinceUtc ([DateTime]::UtcNow.AddMinutes(5))) | Should -Be ''
+    }
+
+    It 'ignores a setup that is still downloading, and one that is not the setup' {
+        $folder = Join-Path $TestDrive 'bnet-downloads-partial'
+        $null = New-Item -ItemType Directory -Path $folder -Force
+        $partial = New-SetupFixture -Folder $folder -Name 'Battle.net-Setup.exe'
+        [IO.File]::WriteAllText($partial + '.crdownload', 'still coming')
+        (Find-BattleNetSetupDownload -Folders @($folder)) | Should -Be ''
+        Remove-Item -LiteralPath ($partial + '.crdownload') -Force
+        (Find-BattleNetSetupDownload -Folders @($folder)) | Should -Be $partial
+        # A 40 KB stub is not a 4.7 MB setup.
+        $stub = Join-Path $folder 'Battle.net-Setup-stub.exe'
+        [IO.File]::WriteAllBytes($stub, (New-Object byte[] 40960))
+        [IO.File]::SetLastWriteTimeUtc($partial, [DateTime]::UtcNow.AddMinutes(-5))
+        (Find-BattleNetSetupDownload -Folders @($folder)) | Should -Be $partial
+        (Find-BattleNetSetupDownload -Folders @(Join-Path $TestDrive 'no-such-folder')) | Should -Be ''
+    }
+
+    It 'only trusts a setup signed by Blizzard' {
+        $path = New-SetupFixture -Folder (Join-Path $TestDrive 'bnet-signed') -Megabytes 1
+        Mock Get-AuthenticodeSignature {
+            [pscustomobject]@{ Status = 'Valid'; SignerCertificate = [pscustomobject]@{ Subject = 'CN=Blizzard Entertainment, Inc., O=Blizzard Entertainment, Inc., C=US' } }
+        }
+        (Test-BattleNetSetupSignature -Path $path).Ok | Should -BeTrue
+        Mock Get-AuthenticodeSignature {
+            [pscustomobject]@{ Status = 'Valid'; SignerCertificate = [pscustomobject]@{ Subject = 'CN=Somebody Else, C=US' } }
+        }
+        $other = Test-BattleNetSetupSignature -Path $path
+        $other.Ok | Should -BeFalse
+        $other.Error | Should -Match 'Somebody Else'
+        Mock Get-AuthenticodeSignature { [pscustomobject]@{ Status = 'NotSigned'; SignerCertificate = $null } }
+        (Test-BattleNetSetupSignature -Path $path).Ok | Should -BeFalse
+    }
+
+    It 'downloads the setup itself and drops it again if it is not Blizzard signed' {
+        $destination = Join-Path $TestDrive 'codhq-bnet\Battle.net-Setup.exe'
+        Mock Invoke-ResumableDownload { [IO.File]::WriteAllBytes($Destination, (New-Object byte[] 2048)); 2048 }
+        Mock Test-BattleNetSetupSignature { [pscustomobject]@{ Ok = $true; Status = 'Valid'; Signer = 'CN=Blizzard Entertainment'; Error = '' } }
+        (Save-BattleNetSetup -Destination $destination) | Should -Be $destination
+        Test-Path -LiteralPath $destination | Should -BeTrue
+
+        Mock Test-BattleNetSetupSignature { [pscustomobject]@{ Ok = $false; Status = 'HashMismatch'; Signer = ''; Error = 'its signature is HashMismatch' } }
+        (Save-BattleNetSetup -Destination $destination) | Should -Be ''
+        Test-Path -LiteralPath $destination | Should -BeFalse
+        Should -Invoke Invoke-ResumableDownload -Times 2 -Exactly
+    }
+
+    It 'opens the download page instead when the setup cannot be fetched' {
+        Mock Invoke-ResumableDownload { throw 'no network' }
+        (Save-BattleNetSetup -Destination (Join-Path $TestDrive 'codhq-bnet\Battle.net-Setup.exe')) | Should -Be ''
+    }
+
+    It 'runs the setup once, and never a second copy while one is running' {
+        $path = New-SetupFixture -Folder (Join-Path $TestDrive 'bnet-run') -Megabytes 1
+        Mock Test-BattleNetSetupSignature { [pscustomobject]@{ Ok = $true; Status = 'Valid'; Signer = 'CN=Blizzard Entertainment'; Error = '' } }
+        Mock Get-BattleNetSetupProcess { @() }
+        Mock Start-Process { }
+        $run = Start-BattleNetSetup -Path $path
+        $run.Started | Should -BeTrue
+        Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { $FilePath -eq $path }
+
+        Mock Get-BattleNetSetupProcess { @([pscustomobject]@{ Id = 99 }) }
+        $second = Start-BattleNetSetup -Path $path
+        $second.Started | Should -BeFalse
+        $second.AlreadyRunning | Should -BeTrue
+        Should -Invoke Start-Process -Times 1 -Exactly
+    }
+
+    It 'does not run a setup that is not Blizzard signed' {
+        $path = New-SetupFixture -Folder (Join-Path $TestDrive 'bnet-unsigned') -Megabytes 1
+        Mock Get-AuthenticodeSignature { [pscustomobject]@{ Status = 'NotSigned'; SignerCertificate = $null } }
+        Mock Get-BattleNetSetupProcess { @() }
+        Mock Start-Process { }
+        $run = Start-BattleNetSetup -Path $path
+        $run.Started | Should -BeFalse
+        $run.Error | Should -Match 'not Battle\.net.s signed setup'
+        Should -Invoke Start-Process -Times 0
+    }
+
+    It 'step 2 runs the setup it downloads instead of only opening a page' {
+        $path = Join-Path $TestDrive 'codhq-bnet\Battle.net-Setup.exe'
+        Mock Get-BattleNetExecutable { '' }
+        Mock Resolve-BattleNetSetup { $path }
+        Mock Start-BattleNetSetup { [pscustomobject]@{ Started = $true; AlreadyRunning = $false; Path = $path; Error = '' } }
+        Mock Open-BattleNetDownload { }
+        $result = Start-BattleNetClientInstall
+        $result.State | Should -Be 'Waiting'
+        $result.SetupPath | Should -Be $path
+        $result.SetupStarted | Should -BeTrue
+        Should -Invoke Start-BattleNetSetup -Times 1 -Exactly -ParameterFilter { $Path -eq $path }
+        Should -Invoke Open-BattleNetDownload -Times 0
+    }
+
+    It 'step 2 opens the download page when neither a download nor a downloaded setup is there' {
+        Mock Get-BattleNetExecutable { '' }
+        Mock Resolve-BattleNetSetup { '' }
+        Mock Start-BattleNetSetup { [pscustomobject]@{ Started = $false; AlreadyRunning = $false; Path = ''; Error = 'nothing' } }
+        Mock Open-BattleNetDownload { }
+        $result = Start-BattleNetClientInstall
+        $result.State | Should -Be 'Waiting'
+        $result.SetupPath | Should -Be ''
+        Should -Invoke Open-BattleNetDownload -Times 1 -Exactly
+    }
+
+    It 'starts a setup the browser downloads while the wait is running, and only once' {
+        $path = Join-Path $TestDrive 'bnet-late\Battle.net-Setup.exe'
+        Mock Get-BattleNetExecutable { '' }
+        Mock Resolve-BattleNetSetup { '' }
+        Mock Open-BattleNetDownload { }
+        Mock Find-BattleNetSetupDownload { Join-Path $TestDrive 'bnet-late\Battle.net-Setup.exe' }
+        Mock Start-BattleNetSetup { [pscustomobject]@{ Started = $true; AlreadyRunning = $false; Path = $path; Error = '' } }
+        $wait = Start-BattleNetClientInstall
+        $wait.State | Should -Be 'Waiting'
+        Update-BattleNetClientWait
+        $wait.SetupPath | Should -Be $path
+        Should -Invoke Start-BattleNetSetup -Times 1 -Exactly -ParameterFilter { $Path -eq $path }
+        Update-BattleNetClientWait
+        Update-BattleNetClientWait
+        Should -Invoke Start-BattleNetSetup -Times 1 -Exactly
+    }
+
+    It 'does not start a second setup when one is already running' {
+        Mock Get-BattleNetExecutable { '' }
+        Mock Resolve-BattleNetSetup { '' }
+        Mock Open-BattleNetDownload { }
+        Mock Find-BattleNetSetupDownload { Join-Path $TestDrive 'bnet-late\Battle.net-Setup.exe' }
+        Mock Get-BattleNetSetupProcess { @([pscustomobject]@{ Id = 12 }) }
+        Mock Start-BattleNetSetup { [pscustomobject]@{ Started = $false; AlreadyRunning = $true; Path = ''; Error = '' } }
+        $wait = Start-BattleNetClientInstall
+        Update-BattleNetClientWait
+        Should -Invoke Start-BattleNetSetup -Times 0
+        $wait.SetupPath | Should -Be ''
+    }
+}
+
+Describe 'Keeping a finished download offer while the panel is closed' {
+    # The watch sets the offer and closes the panel; if no panel was open, the offer used to
+    # be cleared by the next Invoke-Bo4Setup and the question was never asked.
+    AfterEach {
+        Stop-BattleNetGameWatch
+        $global:Bo4SetupOfferClient = $false
+    }
+
+    It 'asks when the panel is opened, before it is shown' {
+        $folder = Join-Path $TestDrive 'bo4-offer-closed'
+        $null = New-Item -ItemType Directory -Path $folder -Force
+        [IO.File]::WriteAllText((Join-Path $folder 'BlackOps4.exe'), 'placeholder')
+        Mock Get-CatalogGameFolder { $folder }
+        Mock Test-BattleNetInstalled { $true }
+        Mock Get-BattleNetSession { [pscustomobject]@{ Installed = $true; SignedIn = $true; Running = $true; Error = '' } }
+        Mock Test-GameClientInstalled { $false }
+        $global:TestOrder = [System.Collections.Generic.List[string]]::new()
+        Mock Read-Host { $global:TestOrder.Add('prompt'); '' }
+        Mock Install-GameClient { }
+        Mock Show-Bo4SetupDialog { $global:TestOrder.Add('panel'); '' }
+        # The download finished while no panel was open: the watch set the offer and went on.
+        $global:Bo4SetupOfferClient = $true
+        Invoke-Bo4Setup -Game (Get-CatalogGame -Id 'bo4')
+        $global:TestOrder -join ',' | Should -Be 'prompt,panel'
+        Should -Invoke Read-Host -Times 1 -Exactly -ParameterFilter { $Prompt -like '*is downloaded. Install Project BO4 (Shield) now?*' }
+        Should -Invoke Install-GameClient -Times 1 -Exactly
+        $global:Bo4SetupOfferClient | Should -BeFalse
+        $global:TestOrder = $null
+    }
+
+    It 'does not ask again after it has been answered' {
+        Mock Get-CatalogGameFolder { Join-Path $TestDrive 'nowhere' }
+        Mock Test-BattleNetInstalled { $true }
+        Mock Get-BattleNetSession { [pscustomobject]@{ Installed = $true; SignedIn = $true; Running = $true; Error = '' } }
+        Mock Read-Host { '' }
+        Mock Install-GameClient { }
+        Mock Show-Bo4SetupDialog { '' }
+        $global:Bo4SetupOfferClient = $false
+        Invoke-Bo4Setup -Game (Get-CatalogGame -Id 'bo4')
+        Should -Invoke Read-Host -Times 0
+        Should -Invoke Install-GameClient -Times 0
     }
 }

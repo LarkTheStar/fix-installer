@@ -860,6 +860,10 @@ function Receive-DownloadAttempt {
         [int64]$downloaded = $ResumeFrom; $lastPercent = -1
         while (($read = $inputStream.Read($buffer, 0, $buffer.Length)) -gt 0) {
             $outputStream.Write($buffer, 0, $read)
+            # A download of any size keeps the window painting and taking clicks: small ones
+            # (Battle.net's 4.7 MB setup) are finished before it matters, and a slow line no
+            # longer looks like a frozen utility. Throttled, and a no-op outside the window.
+            Invoke-UiPump
             $downloaded += $read
             if ($total -gt 0) {
                 $percent = [int][Math]::Min(100, [Math]::Floor(($downloaded * 100.0) / $total))
@@ -5862,6 +5866,128 @@ function Get-BattleNetSetupProcess {
     return @(Get-Process -Name 'Battle.net*Setup*' -ErrorAction SilentlyContinue)
 }
 
+# Where a browser puts Battle.net's setup when the player downloads it by hand.
+function Get-BattleNetSetupDownloadFolders {
+    $folders = [System.Collections.Generic.List[string]]::new()
+    foreach ($profile in @([Environment]::GetFolderPath('UserProfile'), $env:USERPROFILE)) {
+        if ([string]::IsNullOrWhiteSpace($profile)) { continue }
+        $folder = Join-Path $profile 'Downloads'
+        if (-not $folders.Contains($folder)) { $folders.Add($folder) }
+    }
+    return $folders.ToArray()
+}
+
+# Battle.net's setup as a browser left it: the newest complete Battle.net-Setup.exe.
+# Chrome and Edge write .crdownload and Firefox .part, and only rename the file when it is
+# whole; anything under a megabyte is a stub or a failed download, not the setup.
+function Find-BattleNetSetupDownload {
+    param([string[]]$Folders = @(), [DateTime]$SinceUtc = [DateTime]::MinValue)
+    $candidates = @($Folders)
+    if ($candidates.Count -eq 0) { $candidates = @(Get-BattleNetSetupDownloadFolders) }
+    $found = $null
+    foreach ($folder in $candidates) {
+        if ([string]::IsNullOrWhiteSpace($folder)) { continue }
+        foreach ($file in @(Get-ChildItem -LiteralPath $folder -Filter 'Battle.net*Setup*.exe' -File -ErrorAction SilentlyContinue)) {
+            if ($file.Length -lt 1MB) { continue }
+            if ($file.LastWriteTimeUtc -lt $SinceUtc) { continue }
+            if (Test-Path -LiteralPath ($file.FullName + '.crdownload')) { continue }
+            if (Test-Path -LiteralPath ([IO.Path]::ChangeExtension($file.FullName, '.part'))) { continue }
+            if ($null -eq $found -or $file.LastWriteTimeUtc -gt $found.LastWriteTimeUtc) { $found = $file }
+        }
+    }
+    if ($null -eq $found) { return '' }
+    return $found.FullName
+}
+
+# Battle.net's setup is signed by Blizzard. A file that is not (a truncated download, a
+# page saved as .exe, something else with the same name) is never run.
+function Test-BattleNetSetupSignature {
+    param([Parameter(Mandatory)][string]$Path)
+    $result = [pscustomobject]@{ Ok = $false; Status = ''; Signer = ''; Error = '' }
+    try {
+        $signature = Get-AuthenticodeSignature -LiteralPath $Path -ErrorAction Stop
+        $result.Status = [string]$signature.Status
+        if ($null -ne $signature.SignerCertificate) { $result.Signer = [string]$signature.SignerCertificate.Subject }
+        $result.Ok = ($result.Status -eq 'Valid' -and $result.Signer -match 'Blizzard')
+        if (-not $result.Ok) {
+            $result.Error = "its signature is $($result.Status)"
+            if ($result.Signer) { $result.Error += " ($($result.Signer))" }
+        }
+    } catch {
+        $result.Error = $_.Exception.Message
+    }
+    return $result
+}
+
+# Battle.net's own installer, fetched here (about 4.7 MB) so the player does not have to
+# find the file a browser downloaded and run it. '' means it could not be fetched, and the
+# download page is opened instead.
+function Save-BattleNetSetup {
+    param([string]$Destination = '')
+    if (-not $Destination) { $Destination = Join-Path (Join-Path $env:TEMP 'codhq-battle-net') 'Battle.net-Setup.exe' }
+    $folder = Split-Path -Parent $Destination
+    try {
+        if (-not (Test-Path -LiteralPath $folder -PathType Container)) { $null = New-Item -ItemType Directory -Path $folder -Force }
+        Write-Info 'Downloading Battle.net''s own setup (about 4.7 MB) ...'
+        $bytes = Invoke-ResumableDownload -Url (Get-BattleNetInstallerUrl) -Destination $Destination -Label "Downloading Battle.net's setup" -MaxAttempts 3 -RetryDelaySeconds 2
+        Write-Ok ('Battle.net''s setup downloaded ({0:N1} MB): {1}' -f ($bytes / 1MB), $Destination)
+        $signature = Test-BattleNetSetupSignature -Path $Destination
+        if (-not $signature.Ok) {
+            Write-Warn "The downloaded setup was not used: it is not Battle.net's signed setup ($($signature.Error))."
+            Remove-Item -LiteralPath $Destination -Force -ErrorAction SilentlyContinue
+            return ''
+        }
+        return $Destination
+    } catch {
+        Remove-Item -LiteralPath $Destination -Force -ErrorAction SilentlyContinue
+        Write-Warn "Battle.net's setup could not be downloaded here ($($_.Exception.Message)); its download page is opened instead."
+        return ''
+    }
+}
+
+# The setup to run: one the player's browser already downloaded recently, or Battle.net's
+# own installer fetched here. Only a file signed by Blizzard is ever returned.
+function Resolve-BattleNetSetup {
+    param([DateTime]$SinceUtc = [DateTime]::MinValue, [string]$Destination = '')
+    $existing = Find-BattleNetSetupDownload -SinceUtc $SinceUtc
+    if ($existing) {
+        $signature = Test-BattleNetSetupSignature -Path $existing
+        if ($signature.Ok) {
+            Write-Info "Using the Battle.net setup already downloaded to $existing."
+            return $existing
+        }
+        Write-Warn "The file at $existing was not used: it is not Battle.net's signed setup ($($signature.Error))."
+    }
+    return (Save-BattleNetSetup -Destination $Destination)
+}
+
+# Runs Battle.net's setup once. The setup asks for administrator rights itself and installs
+# Battle.net wherever the player chooses, exactly as it would from a double-click.
+function Start-BattleNetSetup {
+    param([Parameter(Mandatory)][string]$Path)
+    $result = [pscustomobject]@{ Started = $false; AlreadyRunning = $false; Path = $Path; Error = '' }
+    if (@(Get-BattleNetSetupProcess).Count -gt 0) {
+        $result.AlreadyRunning = $true
+        $result.Error = 'a Battle.net setup is already running'
+        return $result
+    }
+    $signature = Test-BattleNetSetupSignature -Path $Path
+    if (-not $signature.Ok) {
+        $result.Error = "it is not Battle.net's signed setup ($($signature.Error))"
+        Write-Warn "The Battle.net setup at $Path was not started: $($result.Error)."
+        return $result
+    }
+    try {
+        $null = Start-Process -FilePath $Path
+        $result.Started = $true
+        Write-Ok "Battle.net's setup is running ($Path). It asks for administrator rights, and Battle.net is started here as soon as it is installed."
+    } catch {
+        $result.Error = $_.Exception.Message
+        Write-Warn "Battle.net's setup could not be started: $($result.Error) Open $Path yourself."
+    }
+    return $result
+}
+
 # Battle.net already open? Then a second copy is never started.
 function Start-BattleNetExecutable {
     param([Parameter(Mandatory)][string]$Executable)
@@ -5934,6 +6060,19 @@ function Update-BattleNetClientWait {
         return
     }
     if (-not $exe) {
+        # The download-page route (nothing could be fetched here, or the player downloaded
+        # the setup themselves): the moment Battle.net-Setup.exe lands in Downloads it is
+        # started from here, once, so nobody has to find it and run it. A setup that is
+        # already running is never started again, and a file that is not Blizzard's is not
+        # retried every tick.
+        if ($setup.Count -eq 0 -and -not $wait.SetupPath) {
+            $candidate = Find-BattleNetSetupDownload -SinceUtc $wait.StartedUtc.AddMinutes(-2)
+            if ($candidate -and [string]$wait.SetupRejected -ne $candidate) {
+                $run = Start-BattleNetSetup -Path $candidate
+                if ($run.Started -or $run.AlreadyRunning) { $wait.SetupPath = [string]$candidate; $wait.SetupStarted = [bool]$run.Started }
+                else { $wait.SetupRejected = [string]$candidate }
+            }
+        }
         # One line a minute, so the wait is visibly alive without flooding the log.
         $elapsed = [int]([DateTime]::UtcNow - $wait.StartedUtc).TotalSeconds
         if ($elapsed -ge [int]$wait.NextLogSeconds) {
@@ -5964,21 +6103,23 @@ function Update-BattleNetClientWait {
     Update-Bo4SetupPanelAfterWait
 }
 
-# Step 2's action, without the freeze a polling loop would cause: the page is opened, the
-# wait is kept in $global:BattleNetInstallWait and a DispatcherTimer polls every few
-# seconds, so this returns at once and the window stays usable. When the setup closes the
-# client is started from wherever the player installed it, once.
+# Step 2's action, without the freeze a polling loop would cause: Battle.net's own setup is
+# downloaded here (or a copy the player's browser left in Downloads is used, or the download
+# page is opened when neither works) and started, the wait is kept in
+# $global:BattleNetInstallWait and a DispatcherTimer polls every few seconds, so this returns
+# at once and the window stays usable. When the setup closes the client is started from
+# wherever the player installed it, once.
 function Start-BattleNetClientInstall {
     param([int]$TimeoutSeconds = 900, [int]$PollSeconds = 2)
     $result = [pscustomobject]@{ State = 'Done'; Installed = $false; Executable = ''; Started = $false; TimedOut = $false; Error = ''
         TimeoutSeconds = $TimeoutSeconds; StartedUtc = [DateTime]::UtcNow; Deadline = [DateTime]::UtcNow; NextLogSeconds = 60
-        SetupAnnounced = $false; InstalledAnnounced = $false; Timer = $null }
+        SetupAnnounced = $false; InstalledAnnounced = $false; SetupPath = ''; SetupStarted = $false; SetupRejected = ''; Timer = $null }
     if (Test-BattleNetInstallWaiting) {
         Write-Info 'Already waiting for Battle.net to finish installing: it is started by itself as soon as it is found.'
         return $global:BattleNetInstallWait
     }
     if (Test-SandboxMode) {
-        Write-Host '[SANDBOX] Would open the Battle.net download page, watch for Battle.net to install without blocking the window, then start the Battle.net.exe it finds.' -ForegroundColor DarkYellow
+        Write-Host '[SANDBOX] Would download and run Battle.net''s own setup (or use one already in Downloads), watch for it to install without blocking the window, then start the Battle.net.exe it finds.' -ForegroundColor DarkYellow
         return $result
     }
     $exe = Get-BattleNetExecutable
@@ -5994,7 +6135,16 @@ function Start-BattleNetClientInstall {
         else { Write-Ok 'Battle.net started. Sign in there (update it if it asks), then press Check again.' }
         return $result
     }
-    Open-BattleNetDownload
+    # A browser only saves the setup; it never runs it, which left the panel waiting on a
+    # file nobody had started. So the setup is fetched and started here, and the download
+    # page is only opened when that is impossible.
+    $result.SetupPath = [string](Resolve-BattleNetSetup -SinceUtc ([DateTime]::UtcNow.AddMinutes(-30)))
+    if ($result.SetupPath) {
+        $run = Start-BattleNetSetup -Path $result.SetupPath
+        $result.SetupStarted = [bool]$run.Started
+        if (-not $run.Started -and -not $run.AlreadyRunning) { $result.SetupPath = '' }
+    }
+    if (-not $result.SetupPath) { Open-BattleNetDownload }
     $minutes = [int][Math]::Ceiling($TimeoutSeconds / 60)
     Write-Info "Waiting for Battle.net to finish installing: it is started by itself as soon as it is on this PC (up to $minutes minute(s), and this window stays usable meanwhile)."
     $result.State = 'Waiting'
@@ -6153,9 +6303,9 @@ function Get-Bo4SetupSteps {
         State = 'Done'; Buttons = @() })
     $installed = Test-BattleNetInstalled
     $waiting = Test-BattleNetInstallWaiting
-    $battlenetDetail = if ($waiting) { 'Waiting for the Battle.net setup to finish. Battle.net is started here by itself as soon as it is installed, so there is nothing to press; this row turns Done then.' }
+    $battlenetDetail = if ($waiting) { 'Waiting for the Battle.net setup to finish. Its setup is downloaded and started from here, and Battle.net is started by itself as soon as it is installed, so there is nothing to press; this row turns Done then.' }
         elseif ($installed) { 'Found on this PC.' }
-        else { 'Install Battle.net client, update it and log in. (Required) It is started here as soon as its setup has installed it.' }
+        else { 'Install Battle.net client, update it and log in. (Required) Battle.net''s own setup is downloaded and run from here, and Battle.net is started as soon as it is installed.' }
     $steps.Add([pscustomobject]@{ Id = 'battlenet'; Number = 2; Title = 'Battle.net installed'
         Detail = $battlenetDetail
         State = $(if ($waiting) { 'Waiting' } elseif ($installed) { 'Done' } else { 'To do' })
@@ -6396,23 +6546,22 @@ function Request-Bo4ClientInstall {
 function Invoke-Bo4Setup {
     param([Parameter(Mandatory)]$Game)
     $client = @($Game.Clients) | Select-Object -First 1
-    # A leftover offer from an earlier run would ask about a download from another session.
-    $global:Bo4SetupOfferClient = $false
     while ($true) {
+        # A download that finished while no panel was open leaves the offer waiting, so it is
+        # asked when the panel is opened - never discarded by opening it. A download that
+        # finishes while the panel is open asks through the 'refresh' choice below.
+        if ($global:Bo4SetupOfferClient) {
+            $global:Bo4SetupOfferClient = $false
+            $null = Request-Bo4ClientInstall -Game $Game
+        }
         $steps = @(Get-Bo4SetupSteps -Game $Game)
         $choice = Show-Bo4SetupDialog -Game $Game -Steps $steps
         if ([string]::IsNullOrWhiteSpace($choice)) { return }
         if ($choice -eq 'getbnet') { $null = Start-BattleNetClientInstall }
-        # A watch ends on its own and asks for this by closing the panel: there is usually
-        # nothing to run, only the panel shown again with what is true by then. When what
-        # ended is the game download, the client is offered here, in this loop - never inside
-        # the timer's tick, and never on a partial or handed-over download.
-        elseif ($choice -eq 'refresh') {
-            if ($global:Bo4SetupOfferClient) {
-                $global:Bo4SetupOfferClient = $false
-                $null = Request-Bo4ClientInstall -Game $Game
-            }
-        }
+        # A watch ends on its own and asks for this by closing the panel: there is nothing to
+        # run, only the panel shown again with what is true by then (and, for a finished
+        # download, the client offered at the top of this loop).
+        elseif ($choice -eq 'refresh') { }
         elseif ($choice -eq 'openbnet') { Start-BattleNetClient }
         elseif ($choice -eq 'checkbnet') {
             $session = Get-BattleNetSession

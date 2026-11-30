@@ -217,11 +217,13 @@ it. **Set up Black Ops 4** on the card is the install guide as a panel, one step
 time, and the utility does each step itself:
 
 1. **Get the tool** - nothing to download: this utility is the tool.
-2. **Battle.net installed** - checks for Battle.net; **Install Battle.net** opens
-   Battle.net's own installer when it is missing: the address hands out
-   `Battle.net-Setup.exe` directly, so there is no download page to click through first,
-   and it is the same address for everyone (the setup asks which language to use). That
-   setup is watched in the background (a
+2. **Battle.net installed** - checks for Battle.net; **Install Battle.net** downloads
+   Battle.net's own setup (about 4.7 MB) and runs it, so nothing is left sitting in a
+   browser's download list: the file is only run when it is signed by Blizzard (the same
+   setup everyone gets, and the setup asks which language to use). A copy the browser
+   already saved is used instead when there is one, and if the download cannot happen the
+   download page is opened and its `Battle.net-Setup.exe` is started from here as soon as
+   it appears. That setup is watched in the background (a
    timer, never a frozen window: the panel says `Waiting` and offers no button to press
    twice, and the log keeps working), so the `Battle.net.exe` it finds - its usual
    folders, or wherever Windows records it - is started by itself once the setup closes.
