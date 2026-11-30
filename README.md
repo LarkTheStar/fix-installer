@@ -287,7 +287,7 @@ Shield's own download (about 2.2 GB) is followed while it runs: the activity log
 line that is rewritten as it moves (`Shield: downloading 1.34 GB of 2.20 GB (61%) - 9.6 MB/s -
 2 minute(s) left`), the window's progress bar fills, and a resumed download counts what is
 already on disk instead of starting at 0. The install also writes the client's custom bot
-names to `project-bo4\bots.txt` (Lark_Star, Muhi, Rafie, Sharko, Slomo, xib, melly) unless you
+names to `project-bo4\bots.txt` (Lark_Star, Muhi, Rafie, Sharko, Slomo, xib, melly, Arya) unless you
 have your own list there; random bot skins and camos are the client's own setting, which the
 install only writes when `project-bo4.json` does not have it yet. **Repair** deletes `BlackOps4.start`
 (Shield's fix for a black screen at start). **Remove** deletes everything the launcher

@@ -4801,8 +4801,9 @@ function Get-GameClientUpdateCount {
             return 0
         }
         'shield' {
-            # The launcher's self-updater is off, so the binary is compared with our release here;
-            # the content check still says what it would download (client, support mod, Target Range).
+            # The launcher offers its own update when it opens, but a fresh install or this Update
+            # still compares the binary with our release here; the content check still says what it
+            # would download (client, support mod, Target Range).
             $state = $null
             try { $state = Get-ShieldLauncherUpdateState -GameFolder $GameFolder -Client $Client } catch { Write-Verbose $_.Exception.Message }
             $binary = [bool]($state -and ($state.Available -or $state.Required))
@@ -4946,10 +4947,12 @@ function Set-ShieldContentManifest {
     return $path
 }
 
-# The launcher's own release. The setup utility owns the binary: the launcher's self-updater is
-# deliberately off, so this manifest (version, exe, SHA-256, the minimum the utility needs) is the
-# only thing that can replace Shield_Launcher.exe. CODHQ_SHIELD_LAUNCHER_MANIFEST overrides the
-# address, which is how the update path is exercised against a locally served release.
+# The launcher's own release. The launcher reads this same manifest when it opens and offers the
+# update itself, and the setup utility reads it here so a fresh install and its Update path install
+# the same build: version, exe, SHA-256 and the minimum the utility needs. Only one of the two runs
+# at a time, because the launcher asks before it starts a game and the utility runs with it closed.
+# CODHQ_SHIELD_LAUNCHER_MANIFEST overrides the address, which is how the update path is exercised
+# against a locally served release.
 function Get-ShieldLauncherRelease {
     param($Client = $null)
     $url = [string]$env:CODHQ_SHIELD_LAUNCHER_MANIFEST
@@ -5079,7 +5082,7 @@ function Install-ShieldLauncherBinary {
 
     $temp = Join-Path ([IO.Path]::GetTempPath()) ('codhq-shield-' + [guid]::NewGuid().ToString('N') + '.exe')
     try {
-        Write-Info "Downloading Shield Launcher $($State.Latest) (the setup utility owns the launcher, so its own updater stays off) ..."
+        Write-Info "Downloading Shield Launcher $($State.Latest) (checked against the manifest the launcher also reads) ..."
         Download-FileWithProgress -Url $State.Url -Destination $temp -Label "Shield Launcher $($State.Latest)"
         $sha = Get-FileSha256 -Path $temp
         if ($sha -ne $State.Sha256) { throw "The downloaded launcher does not match its SHA-256 ($sha), so it was not installed." }
@@ -5257,7 +5260,7 @@ function Invoke-ShieldContentSync {
 # itself and logs "[ BOTS ]: Loaded %zu custom bot name(s) from ..." (its own stock names are
 # Not, NierPea, ATE47, Wanted, Divity and RealD4rk9). Our list goes in only when the file is
 # missing or still exactly this list, so names a player typed are never overwritten.
-function Get-ShieldBotNames { return @('Lark_Star', 'Muhi', 'Rafie', 'Sharko', 'Slomo', 'xib', 'melly') }
+function Get-ShieldBotNames { return @('Lark_Star', 'Muhi', 'Rafie', 'Sharko', 'Slomo', 'xib', 'melly', 'Arya') }
 
 function Set-ShieldBotNames {
     param([Parameter(Mandatory)][string]$GameFolder)

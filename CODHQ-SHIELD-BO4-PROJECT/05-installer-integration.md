@@ -1,8 +1,12 @@
 # 05 — Installer ↔ launcher integration
 
-The setup utility (`install.ps1`, the product) owns the launcher binary. The launcher's own
-self-updater is deliberately disabled, so there is exactly one code path that can replace
-`Shield_Launcher.exe`.
+The setup utility (`install.ps1`, the product) installs the launcher binary, and since
+`1.1.4-codhq.4` the launcher also offers its own update when it opens: it reads the same
+`launcher-manifest.json`, shows **Update available — Update now / Later**, downloads to
+`Shield_Launcher.exe.new`, refuses a SHA-256 mismatch, swaps the running exe to `.old` and restarts.
+Upstream's self-updater stays disabled, so those two are the only paths that replace
+`Shield_Launcher.exe`, and they never race: the prompt appears when the launcher is open, the
+utility runs with it closed.
 
 ## The contract
 

@@ -21,7 +21,7 @@ Status words: **done** = in the tree and built or exercised. **deferred** = not 
 | Warnings instead of silent failures (LPC / dll / `support.ff` / json) | `launcher_main/launcher_actions.cpp` |
 | LPC copied at the game root | `copy_lpc_folder()` |
 | Default `project-bo4.json` on first CLI launch | `json_utils.cpp` |
-| Self-updater disabled | `content_update.cpp` |
+| Upstream's self-updater disabled; the launcher asks first (`1.1.4-codhq.4`) | `content_update.cpp` (`check_launcher_update`, `install_launcher_update`) |
 | CI build + `tools/package.ps1` | `.github/workflows/build.yml`, `tools/package.ps1` |
 | Ships the matching BO4 exe | `tools/package.ps1` |
 | Launch error dialog | `cli_args.cpp`, `launcher_actions.cpp` |

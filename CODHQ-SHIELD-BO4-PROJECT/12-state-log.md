@@ -363,7 +363,7 @@ Installer: Shield's 2.2 GB client download keeps one activity-log line that is r
 second (`Shield: downloading 1.34 GB of 2.20 GB (61%) - 9.6 MB/s - 2 minute(s) left`, then
 `Shield: installing 61 file(s) ...`), fills the window's progress bar, and on a resume starts
 from the parts in `project-bo4/temp/launcher_dl`; the install and every update write
-`project-bo4/bots.txt` (Lark_Star, Muhi, Rafie, Sharko, Slomo, xib, melly) unless the player has
+`project-bo4/bots.txt` (Lark_Star, Muhi, Rafie, Sharko, Slomo, xib, melly, Arya) unless the player has
 a list of their own, and set `lua.botsrandom = 1` only when `project-bo4.json` has no such key;
 Black Ops 4 has one **Play** button again (one mode, the client server `78.157.42.107`), and a
 single-mode game's card button is plain `Play`.
@@ -375,10 +375,60 @@ rebuilt (`sha256:fd9a18dd…`). PowerShell 7 is not installed on this PC, so the
 CI. The page was looked at in a browser at 1000x620: chips on one line, and the dock's boxes
 measured `controls 140-449`, `play 459-963` inside `dock 6-974` - no overlap.
 
+## The launcher's own update prompt (`1.1.4-codhq.4`, in the tree, not published)
+
+Asked after the first real `.3` install: does the launcher itself say a new update is available?
+It did not. `content_update.cpp` forced `launcher_update = false` (the content manifest is never
+allowed to swap the exe), `auto_update.cpp` is still `AUTO_UPDATER_DISABLED`, and with content
+checks off nothing was read at all, so a launcher that was out of date only ever said so through
+the setup utility.
+
+Now it asks itself (patch 8 in the fork's `patch-list.md`):
+
+- `content::check_launcher_update()` reads `launcher-manifest.json` — the same document
+  `install.ps1` reads — once the page is ready, beside the content check and with content checks
+  off, and offers it when `compare_versions(version, CODHQ_VERSION) > 0`. A missing manifest, an
+  unreachable server or a manifest without `url`/`sha256` is one debug line, never a prompt.
+- The page's existing **Update available — Update now / Later** dialog opens with
+  `Launcher <version> is out, you have <version>.` `Update now` downloads to
+  `Shield_Launcher.exe.new`, refuses a SHA-256 mismatch, renames the running exe to `.old`, moves
+  the new one in and restarts (`--updated`); `Later` asks again next launch.
+- `launcher/launcher-url.txt` overrides the manifest address (URL, a local folder holding
+  `launcher-manifest.json`, or `none`), like `content-url.txt` for the game files.
+- `Shield_Launcher.exe --launcher-update` runs the same check and swap with no window, writing
+  `launcher/launcher-update.log`; `--check`/`--sync` print a `launcher_release ...` line but never
+  swap, so the setup utility's own path still decides for an install.
+
+Checks on this PC, `codhq v1.1.4-codhq.4`:
+
+- `tools/build-launcher.ps1` Release x64 built, `tools/smoke-launcher.ps1` passed (product
+  `CodHQ Shield Launcher`, `codhq v1.1.4-codhq.4`, tracked release copies match).
+- `dist/Test-LauncherUpdate.ps1` (4/4) against a copy of the built exe, a loopback release server
+  (`dist/updater-server.js`) and a local manifest: same version `available 0` + `swap ok up to
+  date`; `1.1.4-codhq.99` `available 1`, downloaded, hash-checked, swapped, `.old` kept and the
+  swapped exe still prints its version; a wrong SHA-256 refused with the exe untouched; `none`
+  refusing with `Launcher updates are off` and exit 1.
+- Against the live `releases/latest` manifest the `.4` build logs
+  `launcher 1.1.4-codhq.3, our build 1.1.4-codhq.4, update not needed` — no prompt for an older
+  release.
+
+Also in `.4`, asked from the same screenshots: resizing the window hid the title bar's "Shield
+Launcher" subtitle, because `@media (max-width: 1120px)` in `style.css` set
+`.brand-sub { display: none }`. That rule is gone; `.brand` is `flex: none` and both parts are
+`white-space: nowrap`, so the name and its subtitle stay at the top left at every size and the
+bar's links make room instead. Checked in the page at 1000, 1120 and 1400 px wide, and the bot
+list gained `Arya` (`bots.txt` now Lark_Star, Muhi, Rafie, Sharko, Slomo, xib, melly, Arya).
+
+Not verified: the dialog on screen inside the real window (the window was not launched on the
+desktop); the prompt's text and buttons are the dialog that already shipped in `.3`.
+
+Not published: to reach this PC it needs `v1.1.4-codhq.4` tagged and published, then the setup
+utility's normal update installs it once; after that every later launcher release prompts in-app.
+
 ## Current status — the last word
 
 Everything above is a chronological entry; where an earlier entry says the exe reports
-`1.1.4-codhq.1`, it describes the build at that moment. **The current launcher is
+`1.1.4-codhq.1`, it describes the build at that moment. **The published launcher is
 `v1.1.4-codhq.3`**: `CODHQ_VERSION 1.1.4-codhq.3` at `6ddd2b7`, tagged and released on 2026-11-30
 by run `46493647583` with
 `sha256:7bc5c02835c2ad650daf704e3dc3450dc3eab72cec4e724d13ed3f8bfb3fd6e4` (1,457,152 bytes), the exe

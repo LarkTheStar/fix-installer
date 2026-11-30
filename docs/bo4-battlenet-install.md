@@ -180,7 +180,7 @@ speed or time left.
 
 The install and every update also write `project-bo4\bots.txt`, the file the client itself
 reads (`[ BOTS ]: Loaded %zu custom bot name(s) from ...`): Lark_Star, Muhi, Rafie, Sharko,
-Slomo, xib and melly, one per line. The file is written only when it is missing or still
+Slomo, xib, melly and Arya, one per line. The file is written only when it is missing or still
 exactly that list, so a player's own names are never overwritten. Random bot skins and camos
 are not a file of ours: they are the client's `lua.botsrandom` setting in `project-bo4.json`
 (Shield Settings > Misc), which the install sets to 1 only when the key is absent and never

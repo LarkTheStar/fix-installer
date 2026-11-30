@@ -2271,7 +2271,7 @@ Describe "Shield's own download and the client's settings" {
         $first = Set-ShieldBotNames -GameFolder $folder
         $first.Written | Should -BeTrue
         $first.Reason | Should -Be 'written'
-        @(Get-Content -LiteralPath (Join-Path $folder 'project-bo4\bots.txt')) | Should -Be @('Lark_Star', 'Muhi', 'Rafie', 'Sharko', 'Slomo', 'xib', 'melly')
+        @(Get-Content -LiteralPath (Join-Path $folder 'project-bo4\bots.txt')) | Should -Be @('Lark_Star', 'Muhi', 'Rafie', 'Sharko', 'Slomo', 'xib', 'melly', 'Arya')
         # a second install finds its own list and writes nothing again
         $second = Set-ShieldBotNames -GameFolder $folder
         $second.Written | Should -BeFalse

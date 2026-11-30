@@ -1,8 +1,8 @@
 # CodHQ Shield Launcher — Project BO4 — project record
 
 This folder is the complete record of the CodHQ Shield Launcher work: what it is based on, what we
-changed and why, how to build and test it, how the PowerShell setup utility owns the launcher
-update, and how a release is published. It is written so that a future session (human or assistant)
+changed and why, how to build and test it, how the launcher's own update prompt and the PowerShell
+setup utility share the launcher update, and how a release is published. It is written so that a future session (human or assistant)
 can pick the work up without re-reading the whole history or re-deriving decisions.
 
 It lives beside the checkout, not inside it: `shield-fork/codhq-shield-launcher` is the repository,
