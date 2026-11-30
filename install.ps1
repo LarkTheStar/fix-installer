@@ -5261,18 +5261,54 @@ function Invoke-ShieldContentSync {
 
 # The client's custom bot names: project-bo4/bots.txt, one name per line. The client reads it
 # itself and logs "[ BOTS ]: Loaded %zu custom bot name(s) from ...", then hands the names out in
-# the order the file lists them and starts over at the end, so a lobby with more bots than names
-# gets two called the same (the log shows Lark_Star again on the ninth bot). Our list therefore
-# keeps our names and adds the client's own original ones (Not, NierPea, ATE47, Wanted, Divity and
-# RealD4rk9, what Project BO4 shipped before bots.txt), fourteen in all: a full lobby still has a
-# name each. It goes in only when the file is missing or still one of ours (the current list or a
-# list we wrote before, like the seven or eight names .3 and earlier shipped), so names a player
-# typed are never overwritten and an older install still gets the new names.
-function Get-ShieldBotNames { return @('Lark_Star', 'Muhi', 'Rafie', 'Sharko', 'Slomo', 'xib', 'melly', 'Arya', 'Not', 'NierPea', 'ATE47', 'Wanted', 'Divity', 'RealD4rk9') }
+# the order the file lists them and starts over at the end: with an eight-name file its log gives
+# Lark_Star again to the ninth bot. So the pool has to be longer than the biggest lobby the client
+# can hold, and every entry has to be a different spelling:
+#   * Shield's options move shield_com_clients up to 126 clients (shield-support-mod,
+#     "Lua/Frontend Side/Shield Options/ShieldOptions.lua": "the engine has a team for 126 players
+#     at most", highValue = 126), so a packed lobby holds 125 bots beside the host;
+#   * the custom-game screen asks the engine for 12 clients (DirectorPregame.lua,
+#     setlobbymaxclients 12), a locked zombies lobby is 4 (ZombiesLobbySettings.lua) and Blackout
+#     has no bots at all (Shield's FAQ), so the 126-client engine cap is the ceiling that matters.
+# Ours go first, then the client's own names, then callsigns in the same style, and the result is
+# deduplicated case-insensitively so no two bots in a packed lobby can share a name. The file is
+# only written when it is missing or still one of ours (the current list or a list we wrote
+# before, like the seven, eight or fourteen names earlier builds shipped), so names a player typed
+# are never overwritten.
+# 126 clients less the host (the tests load this file's functions, not its variables, so the
+# number lives in the function)
+function Get-ShieldBotCeiling { return 125 }
+
+function Get-ShieldBotCodhqNames { return @('Lark_Star', 'Muhi', 'Rafie', 'Sharko', 'Slomo', 'xib', 'melly', 'Arya') }
+
+# the six names the client itself shipped with, plus the handles the Project BO4 repos are built by
+function Get-ShieldBotOriginalNames { return @('Not', 'NierPea', 'ATE47', 'Wanted', 'Divity', 'RealD4rk9', 'bodnjenie14', 'renzopereyra115', 'packetverse', 'Praveshan0710') }
+
+# callsigns in the same short-handle style: enough of them for the pool to clear the ceiling with
+# room to spare (26 words, six spellings each)
+function Get-ShieldBotCallsigns {
+    $words = @('Ash', 'Bolt', 'Cinder', 'Delta', 'Ember', 'Flint', 'Ghost', 'Hollow', 'Iron', 'Jade', 'Kilo', 'Lynx', 'Mako', 'Nova', 'Onyx', 'Pike', 'Quill', 'Raven', 'Slate', 'Talon', 'Umber', 'Vex', 'Wraith', 'Xeno', 'Yarrow', 'Zephyr')
+    $tags = @('', '2', '4', '7', '9', 'X')
+    $list = New-Object System.Collections.Generic.List[string]
+    foreach ($word in $words) { foreach ($tag in $tags) { $list.Add("$word$tag") } }
+    return $list.ToArray()
+}
+
+# one name per bot: a name that is already in the list (in any case) is never added twice
+function Get-ShieldBotNames {
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    $names = New-Object System.Collections.Generic.List[string]
+    foreach ($name in (@(Get-ShieldBotCodhqNames) + @(Get-ShieldBotOriginalNames) + @(Get-ShieldBotCallsigns))) {
+        $clean = ([string]$name).Trim()
+        if (-not $clean) { continue }
+        if ($seen.Add($clean)) { $names.Add($clean) }
+    }
+    return $names.ToArray()
+}
 
 # every list we shipped before, newest first: an install that still has one is refreshed
 function Get-ShieldPreviousBotNames {
-    return @(, @('Lark_Star', 'Muhi', 'Rafie', 'Sharko', 'Slomo', 'xib', 'melly', 'Arya')) + @(, @('Lark_Star', 'Muhi', 'Rafie', 'Sharko', 'Slomo', 'xib', 'melly'))
+    return @(, @('Lark_Star', 'Muhi', 'Rafie', 'Sharko', 'Slomo', 'xib', 'melly', 'Arya', 'Not', 'NierPea', 'ATE47', 'Wanted', 'Divity', 'RealD4rk9')) + @(, @('Lark_Star', 'Muhi', 'Rafie', 'Sharko', 'Slomo', 'xib', 'melly', 'Arya')) + @(, @('Lark_Star', 'Muhi', 'Rafie', 'Sharko', 'Slomo', 'xib', 'melly'))
 }
 
 # 'current' (already the list), 'ours' (a list we wrote before) or 'player' (edited by hand)
@@ -5312,10 +5348,10 @@ function Set-ShieldBotNames {
 function Set-ShieldBotNamesForClient {
     param([Parameter(Mandatory)][string]$GameFolder)
     $result = Set-ShieldBotNames -GameFolder $GameFolder
-    if ($result.Reason -eq 'written') {
-        Write-Ok ("Custom bot names added for Shield's client ({0}) in project-bo4\bots.txt; the client reads them when it starts." -f ($result.Names -join ', '))
-    } elseif ($result.Reason -eq 'updated') {
-        Write-Ok ("Custom bot names updated for Shield's client ({0}) in project-bo4\bots.txt; the client reads them when it starts." -f ($result.Names -join ', '))
+    if ($result.Reason -eq 'written' -or $result.Reason -eq 'updated') {
+        $source = '{0} CodHQ handles, {1} Project BO4 names and {2} CodHQ callsigns' -f @(Get-ShieldBotCodhqNames).Count, @(Get-ShieldBotOriginalNames).Count, @(Get-ShieldBotCallsigns).Count
+        $what = if ($result.Reason -eq 'written') { 'added' } else { 'updated' }
+        Write-Ok ("Custom bot names {0} for Shield's client: {1} unique names in project-bo4\bots.txt ({2}), more than the {3} bots a packed lobby can hold; the client hands them out in file order." -f $what, @($result.Names).Count, $source, (Get-ShieldBotCeiling))
     } elseif ($result.Reason -eq 'kept') {
         Write-Info 'Your own bot names in project-bo4\bots.txt are kept.'
     }

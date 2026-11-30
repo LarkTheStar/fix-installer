@@ -506,6 +506,35 @@ port. Everything above is a real WebView2 window, and the clicks are devtools in
 than a hand on the mouse. No source change was needed, so nothing was rebuilt or republished for
 this check.
 
+## Bot names, sized against the client's own ceiling
+
+Fourteen names was not enough: the client only stops repeating when the file runs out, so any
+lobby bigger than the list repeats again. The ceiling comes from Shield's own UI source rather
+than a guess. `shield-support-mod`, `Lua/Frontend Side/Shield Options/ShieldOptions.lua` moves
+`shield_com_clients` with `highValue = 126` and the comment "the engine has a team for 126
+players at most", so a packed lobby is 126 clients and therefore **125 bots beside the host**.
+The other paths are smaller: `DirectorPregame.lua` asks for `setlobbymaxclients 12` on the
+custom-game screen (the same file also carries the old "set 18 clients/bots" comment),
+`ZombiesLobbySettings.lua` locks a zombies lobby to 4, and Blackout has no bots (Shield's FAQ:
+"Can I add bots to Blackout? No."). The mod's `CanAddMoreBotsToLobby` returns true without a
+count, and the Shield launcher has no add-bot button at all, so nothing caps below the engine.
+
+`bots.txt` now holds **174 names, all different case-insensitively**: our eight, the client's
+own six (Not, NierPea, ATE47, Wanted, Divity, RealD4rk9), the handles its repos are built by
+(ate47 is ATE47 again, plus bodnjenie14, renzopereyra115, packetverse, Praveshan0710 from the
+project-bo4 and launcher contributor lists) and 156 CodHQ callsigns (26 words, six spellings
+each). The originals are only ten in total, far under the ceiling, so the callsigns are ours and
+are labelled as such. `Get-ShieldBotNames` adds each name through a case-insensitive
+`HashSet`, so nothing can enter the file twice, and `Get-ShieldBotCeiling` returns 125 for the
+tests.
+
+The client's own log is the evidence for its assignment order: with the eight-name file it gave
+`Lark_Star` to the ninth bot (03:44:00, `Assigned 'Lark_Star' to lobby bot`). Replaying that
+exact order over a packed lobby (`names[i % count]`, 125 slots) against the file the installer
+wrote to `D:\bo4_game_files` gives **125 distinct names**; the same replay against the previous
+14-name list gives 14. The pool is 174 > 125 with 49 names (39%) of headroom, so a lobby would
+have to hold more clients than the engine allows before any name could come round again.
+
 ## Random bot skins, bot names and the background picture (after a real session)
 
 A real session's `project-bo4.log` showed two things worth fixing. First, the client hands bot

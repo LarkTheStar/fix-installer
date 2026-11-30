@@ -2278,7 +2278,7 @@ Describe "Shield's own download and the client's settings" {
         $first = Set-ShieldBotNames -GameFolder $folder
         $first.Written | Should -BeTrue
         $first.Reason | Should -Be 'written'
-        @(Get-Content -LiteralPath (Join-Path $folder 'project-bo4\bots.txt')) | Should -Be @('Lark_Star', 'Muhi', 'Rafie', 'Sharko', 'Slomo', 'xib', 'melly', 'Arya', 'Not', 'NierPea', 'ATE47', 'Wanted', 'Divity', 'RealD4rk9')
+        @(Get-Content -LiteralPath (Join-Path $folder 'project-bo4\bots.txt')) | Should -Be @(Get-ShieldBotNames)
         # a second install finds its own list and writes nothing again
         $second = Set-ShieldBotNames -GameFolder $folder
         $second.Written | Should -BeFalse
@@ -2294,11 +2294,55 @@ Describe "Shield's own download and the client's settings" {
         $result = Set-ShieldBotNames -GameFolder $folder
         $result.Written | Should -BeTrue
         $result.Reason | Should -Be 'updated'
-        @(Get-Content -LiteralPath $path) | Should -Be @('Lark_Star', 'Muhi', 'Rafie', 'Sharko', 'Slomo', 'xib', 'melly', 'Arya', 'Not', 'NierPea', 'ATE47', 'Wanted', 'Divity', 'RealD4rk9')
+        @(Get-Content -LiteralPath $path) | Should -Be @(Get-ShieldBotNames)
         # and so does the eight-name list a recent install wrote
         [IO.File]::WriteAllText($path, "Lark_Star`r`nMuhi`r`nRafie`r`nSharko`r`nSlomo`r`nxib`r`nmelly`r`nArya`r`n")
         (Set-ShieldBotNames -GameFolder $folder).Reason | Should -Be 'updated'
-        @(Get-Content -LiteralPath $path).Count | Should -Be 14
+        @(Get-Content -LiteralPath $path).Count | Should -Be @(Get-ShieldBotNames).Count
+        # and the fourteen-name list the last build wrote
+        [IO.File]::WriteAllText($path, ((@('Lark_Star', 'Muhi', 'Rafie', 'Sharko', 'Slomo', 'xib', 'melly', 'Arya', 'Not', 'NierPea', 'ATE47', 'Wanted', 'Divity', 'RealD4rk9') -join "`r`n") + "`r`n"))
+        (Set-ShieldBotNames -GameFolder $folder).Reason | Should -Be 'updated'
+        @(Get-Content -LiteralPath $path) | Should -Be @(Get-ShieldBotNames)
+    }
+
+    It 'has more names than a packed lobby can hold, with room to spare' {
+        # Shield's own options slider moves shield_com_clients to 126 clients, so 125 bots sit
+        # beside the host; the custom-game screen asks for 12, a locked zombies lobby for 4
+        $ceiling = Get-ShieldBotCeiling
+        $ceiling | Should -Be 125
+        $pool = @(Get-ShieldBotNames)
+        $pool.Count | Should -BeGreaterThan $ceiling
+        $pool.Count | Should -BeGreaterOrEqual ([int][math]::Ceiling($ceiling * 1.25))
+    }
+
+    It 'spells every bot name differently, whatever the case' {
+        $pool = @(Get-ShieldBotNames)
+        @($pool | ForEach-Object { $_.ToLowerInvariant() } | Sort-Object -Unique).Count | Should -Be $pool.Count
+        # our names and the ones the client shipped with are all still there
+        foreach ($name in @('Lark_Star', 'Muhi', 'Rafie', 'Sharko', 'Slomo', 'xib', 'melly', 'Arya', 'Not', 'NierPea', 'ATE47', 'Wanted', 'Divity', 'RealD4rk9')) {
+            $pool | Should -Contain $name
+        }
+    }
+
+    It 'gives every bot in a packed lobby a name of its own' {
+        # the client walks the file in order and starts over at the end (its log hands Lark_Star
+        # to the ninth bot out of an eight-name file); this is that order over a full lobby
+        $pool = @(Get-ShieldBotNames)
+        $assigned = for ($i = 0; $i -lt (Get-ShieldBotCeiling); $i++) { $pool[$i % $pool.Count] }
+        @($assigned | Sort-Object -Unique).Count | Should -Be (Get-ShieldBotCeiling)
+        # the fourteen-name list this replaces wrapped after fourteen
+        $old = @($pool | Select-Object -First 14)
+        $oldAssigned = for ($i = 0; $i -lt (Get-ShieldBotCeiling); $i++) { $old[$i % $old.Count] }
+        @($oldAssigned | Sort-Object -Unique).Count | Should -Be 14
+    }
+
+    It 'writes no repeated name into bots.txt' {
+        $folder = Join-Path $TestDrive 'shield-bots-unique'
+        $null = New-Item -ItemType Directory -Path (Join-Path $folder 'project-bo4') -Force
+        $null = Set-ShieldBotNames -GameFolder $folder
+        $lines = @(Get-Content -LiteralPath (Join-Path $folder 'project-bo4\bots.txt'))
+        $lines.Count | Should -Be @(Get-ShieldBotNames).Count
+        @($lines | ForEach-Object { $_.ToLowerInvariant() } | Sort-Object -Unique).Count | Should -Be $lines.Count
     }
 
     It 'keeps a bot list the player edited' {

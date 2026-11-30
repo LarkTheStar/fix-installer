@@ -179,14 +179,22 @@ measured over the last few seconds, so an idle or resumed download never shows a
 speed or time left.
 
 The install and every update also write `project-bo4\bots.txt`, the file the client itself
-reads (`[ BOTS ]: Loaded %zu custom bot name(s) from ...`): Lark_Star, Muhi, Rafie, Sharko,
-Slomo, xib, melly and Arya first, then the client's own original names (Not, NierPea, ATE47,
-Wanted, Divity and RealD4rk9), fourteen one per line. The client hands the names out in file
-order and starts over at the end, so a lobby with more bots than names gets two called the
-same; a full lobby now has a name each, and a player who wants more can add lines of their own.
-The file is written only when it is missing or still one of our own lists (a folder with the
-seven or eight names an older install wrote is refreshed), so a player's own names are never
-overwritten. Random bot skins and camos are not a file of ours: they are the client's
+reads (`[ BOTS ]: Loaded %zu custom bot name(s) from ...`): 174 names, one per line, every
+spelling different. The client hands the names out in file order and starts over at the end —
+its log gives Lark_Star to the ninth bot out of the eight-name file earlier builds wrote — so
+the pool is built past the biggest lobby the client can hold. That ceiling comes from Shield's
+own options: `shield_com_clients` runs up to 126 clients (`shield-support-mod`,
+`Lua/Frontend Side/Shield Options/ShieldOptions.lua`: "the engine has a team for 126 players at
+most", `highValue = 126`), so a packed lobby holds 125 bots beside the host. The custom-game
+screen asks the engine for 12 clients (`DirectorPregame.lua`, `setlobbymaxclients 12`), a
+locked zombies lobby is 4 (`ZombiesLobbySettings.lua`) and Blackout has no bots at all
+(Shield's FAQ), so 125 is the number the list has to beat. It is Lark_Star, Muhi, Rafie,
+Sharko, Slomo, xib, melly and Arya, then the client's own Not, NierPea, ATE47, Wanted, Divity
+and RealD4rk9 with the handles its repos are built by (bodnjenie14, renzopereyra115,
+packetverse, Praveshan0710), then 156 CodHQ callsigns in the same style, deduplicated without
+regard to case so our own writing can never repeat one. The file is written only when it is
+missing or still one of our own lists (a folder with the seven, eight or fourteen names an
+older install wrote is refreshed), so a player's own names are never overwritten. Random bot skins and camos are not a file of ours: they are the client's
 `lua.botsrandom` setting in `project-bo4.json` (Shield Settings > Misc, or the launcher's
 **Random bot skins** switch under Client settings), which the install sets to 1 only when the
 key is absent and never flips a 0 back on. The client reads only 1 as on (a 10 logs
