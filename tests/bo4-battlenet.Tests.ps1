@@ -1281,9 +1281,16 @@ Describe 'Watching the Black Ops 4 download' {
             # not scroll the log away under a line a second.
             $global:LogEntries.Count | Should -Be 1
             $documentText = ([System.Windows.Documents.TextRange]::new($global:OutputBox.Document.ContentStart, $global:OutputBox.Document.ContentEnd)).Text
-            ([regex]::Matches($documentText, 'Battle\.net download:')).Count | Should -Be 1
+            ([regex]::Matches($documentText, 'Install progress:')).Count | Should -Be 1
             $documentText | Should -Match '7\.11 GB of 141\.6 GB'
-            $global:LogEntries[0].Text | Should -Match '^Battle\.net download: 5% - 7\.11 GB of 141\.6 GB - 3\.93 MB/s - 9h 47m left$'
+            $global:LogEntries[0].Text | Should -Match '^Install progress: 5% \(7\.11 GB of 141\.6 GB - 3\.93 MB/s - 9h 47m left\)$'
+
+            # An answer with only the fraction reads the way the reference tool printed it.
+            $global:TestPollAnswers.Enqueue([pscustomobject]@{ Ok = $true; Status = 200; Error = ''
+                Data = [pscustomobject]@{ progress = 0.42; playable = $false; download_complete = $false } })
+            Update-BattleNetGameWatch
+            $global:LogEntries.Count | Should -Be 1
+            $global:LogEntries[0].Text | Should -Be 'Install progress: 42%'
         } finally {
             Stop-BattleNetGameWatch
             $global:TestPollAnswers = $null

@@ -5,6 +5,7 @@ dist/
 # Battle.net tool the setup utility replaces, and the game's own executable. Neither is
 # redistributed by this project and neither is read by it.
 /BNetInstaller.7z
+/BNetInstaller/
 /BlackOps4.exe (pre 28.07.2026 update).7z
 
 # Working notes and the launcher fork's own clone: local only (CHECKPOINT.md says so).

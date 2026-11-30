@@ -130,11 +130,17 @@ third-party executable is shipped or run:
 5. `POST /update/viper` - starts the download.
 6. `GET /install/viper` once a second - `progress`, `download_current`/`download_total`,
    `download_rate`, `estimated_time_in_sec`, `paused`, `playable`, `download_complete`,
-   shown as one line in step 5's own text and in the log: `4.7% - 6.61 GB of 141.6 GB -
-   3.93 MB/s - 9h 47m left`. That log line is rewritten in place on every tick, so an
-   hours-long download does not fill the transcript with a line a second. The request is
-   started and read on a later tick (`HttpWebRequest.BeginGetResponse`), so a slow Agent
-   never holds the window.
+   shown as one line in step 5's own text and in the log: `Install progress: 4.7% (6.61 GB
+   of 141.6 GB - 3.93 MB/s - 9h 47m left)`. That log line is rewritten in place on every
+   tick, so an hours-long download does not fill the transcript with a line a second. The
+   request is started and read on a later tick (`HttpWebRequest.BeginGetResponse`), so a
+   slow Agent never holds the window.
+
+   That wording is the reference tool's: `BNetInstaller/download-update-repair BO4.bat` is
+   one line, `bnetinstaller.exe --prod viper --lang enus --dir "C:\Games\"`, and the exe
+   prints `Install progress: N%` from this same `progress` field once a second. The
+   percentage here carries a decimal because a whole percent of a 152 GB download is
+   several minutes apart, which is what made the old row look stuck.
 
 Battle.net's Agent and CDN download the game. The utility never downloads a game file,
 and closing its window does not stop the install: pausing and resuming happen in
@@ -196,9 +202,11 @@ itself.
   already uses is read, in memory; it is never logged, saved, or written into a client
   record.
 - No Battle.net binary, log, or game file is redistributed.
-- The two reference archives kept in the working folder (`BNetInstaller.7z`, and the
-  pre-update `BlackOps4.exe` archive) are ignored by Git and are not read by the
-  utility.
+- The reference material kept in the working folder (`BNetInstaller/` with
+  `download-update-repair BO4.bat` and `bnetinstaller.exe`, `BNetInstaller.7z`, and the
+  pre-update `BlackOps4.exe` archive) is ignored by Git. The batch and the tool's own
+  strings were read to match its progress line; the utility neither runs nor ships any of
+  it.
 - The Agent API is Battle.net's own and is not an official, stable contract: an update
   that changes it fails with Battle.net's own message, and the guide's log reset is one
   click away.

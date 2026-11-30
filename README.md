@@ -249,8 +249,10 @@ time, and the utility does each step itself:
    frozen window: once a second step 5 reads `Waiting` with the live progress in its text
    (`4.7% - 6.6 GB of 141.6 GB - 3.9 MB/s - 9h 47m left`, the sizes and the speed coming
    from the same Agent answer) and no button, so it cannot be queued twice. The activity
-   log shows that same line and rewrites it every second, the way a console progress row
-   moves, instead of scrolling away under a line a second. The log keeps working, and the
+   log carries the same progress as one line rewritten every second, in the words the old
+   `bnetinstaller.exe` batch used - `Install progress: 4.7% (6.6 GB of 141.6 GB - 3.9 MB/s
+   - 9h 47m left)` - the way a console progress row moves, instead of scrolling away under
+   a line a second. The log keeps working, and the
    row turns `Done` by itself when Battle.net has finished - then the panel asks whether
    Project BO4 goes in now. Battle.net
    downloads the game itself (tens of GB): this window can be closed, and pausing or

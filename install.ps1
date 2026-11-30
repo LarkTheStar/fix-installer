@@ -5858,19 +5858,48 @@ function Get-BattleNetByteCount {
 # The one line both step 5 and the activity log show: "4.7% - 6.61 GB of 141.6 GB -
 # 3.93 MB/s - 9h 47m left". Only what the Agent answered appears, so a plain answer
 # reads as the percentage alone.
-function Get-BattleNetDownloadStatus {
+# The percentage both lines show: one decimal, because over a 150 GB download a whole
+# percent is minutes of waiting and would look frozen.
+function Get-BattleNetPercentText {
     param($Watch)
     if ($null -eq $Watch) { return '0%' }
     $percent = if ($null -ne $Watch.PSObject.Properties['PercentDetail']) { [double]$Watch.PercentDetail } else { [double]$Watch.Percent }
+    return ('{0:0.#}%{1}' -f $percent, $(if ($Watch.Playable) { ' (playable)' } else { '' }))
+}
+
+# The numbers after the percentage, exactly as Battle.net reports them; anything it does
+# not send is left out rather than guessed.
+function Get-BattleNetDownloadParts {
+    param($Watch)
     $parts = [System.Collections.Generic.List[string]]::new()
-    $parts.Add(('{0:0.#}%{1}' -f $percent, $(if ($Watch.Playable) { ' (playable)' } else { '' })))
+    if ($null -eq $Watch) { return $parts.ToArray() }
     if ([double]$Watch.Bytes -gt 0 -and [double]$Watch.BytesTotal -gt 0) {
         $parts.Add(('{0} of {1}' -f (Format-BattleNetSize $Watch.Bytes), (Format-BattleNetSize $Watch.BytesTotal)))
     }
     if ([double]$Watch.Rate -gt 0) { $parts.Add((Format-BattleNetSize $Watch.Rate) + '/s') }
     if ([string]$Watch.TimeLeft) { $parts.Add([string]$Watch.TimeLeft) }
     if ($Watch.Paused) { $parts.Add('paused in Battle.net') }
+    return $parts.ToArray()
+}
+
+function Get-BattleNetDownloadStatus {
+    param($Watch)
+    if ($null -eq $Watch) { return '0%' }
+    $parts = [System.Collections.Generic.List[string]]::new()
+    $parts.Add((Get-BattleNetPercentText -Watch $Watch))
+    foreach ($part in @(Get-BattleNetDownloadParts -Watch $Watch)) { $parts.Add([string]$part) }
     return ($parts -join ' - ')
+}
+
+# The activity log's moving line, in the words the reference tool prints: bnetinstaller.exe
+# (the batch file this replaced) writes "Install progress: 4%" from this same progress
+# field once a second. Battle.net's sizes, speed and time left follow in brackets.
+function Format-BattleNetProgressLine {
+    param($Watch)
+    $percent = Get-BattleNetPercentText -Watch $Watch
+    $detail = @(Get-BattleNetDownloadParts -Watch $Watch) -join ' - '
+    if ($detail) { return ('Install progress: {0} ({1})' -f $percent, $detail) }
+    return ('Install progress: ' + $percent)
 }
 
 # Step 5's text while Battle.net downloads the game: used by the panel and by the watch
@@ -6037,9 +6066,8 @@ function Update-BattleNetGameWatch {
     }
     $watch.Paused = $false
     if ($null -ne $data -and $null -ne $data.PSObject.Properties['paused']) { $watch.Paused = [bool]$data.paused }
-    $status = Get-BattleNetDownloadStatus -Watch $watch
     $null = Set-Bo4SetupStepDetail -StepId 'install' -Text (Get-Bo4DownloadDetail)
-    Update-Bo4DownloadLogLine -Watch $watch -Text ('Battle.net download: ' + $status)
+    Update-Bo4DownloadLogLine -Watch $watch -Text (Format-BattleNetProgressLine -Watch $watch)
     $elapsed = [int]([DateTime]::UtcNow - $watch.StartedUtc).TotalSeconds
     if ($elapsed -ge [int]$watch.NextHeartbeatSeconds) {
         $watch.NextHeartbeatSeconds = $elapsed + 300
