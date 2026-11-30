@@ -5821,14 +5821,87 @@ function Complete-BattleNetProgressPoll {
     return $Poll.Call
 }
 
+# Battle.net counts in bytes and a fraction; a player reads GB, MB/s and a time left.
+# These turn its answer into those, and say nothing about a number it did not send.
+function Format-BattleNetSize {
+    param([double]$Bytes = 0)
+    if ($Bytes -le 0) { return '' }
+    $units = @('B', 'KB', 'MB', 'GB', 'TB')
+    $value = [double]$Bytes
+    $index = 0
+    while ($value -ge 1024 -and $index -lt ($units.Count - 1)) { $value = $value / 1024; $index++ }
+    if ($index -eq 0) { return ('{0:N0} B' -f $value) }
+    if ($value -lt 10) { return ('{0:N2} {1}' -f $value, $units[$index]) }
+    return ('{0:N1} {1}' -f $value, $units[$index])
+}
+
+function Format-BattleNetTimeLeft {
+    param([double]$Seconds = 0)
+    if ($Seconds -le 0) { return '' }
+    if ($Seconds -lt 60) { return 'under a minute left' }
+    $minutes = [int][Math]::Round($Seconds / 60)
+    if ($minutes -lt 60) { return ('{0} minute(s) left' -f $minutes) }
+    $hours = [int][Math]::Floor($minutes / 60)
+    if ($hours -lt 48) { return ('{0}h {1:00}m left' -f $hours, ($minutes % 60)) }
+    return ('{0} day(s) left' -f [int][Math]::Floor($hours / 24))
+}
+
+# Battle.net sends a byte count as a one-element array ([7098417913,0,0]).
+function Get-BattleNetByteCount {
+    param($Data, [Parameter(Mandatory)][string]$Name)
+    if ($null -eq $Data -or $null -eq $Data.PSObject.Properties[$Name]) { return [double]0 }
+    $value = $Data.$Name
+    if ($value -is [array]) { if ($value.Count -eq 0) { return [double]0 }; $value = $value[0] }
+    return [double]$value
+}
+
+# The one line both step 5 and the activity log show: "4.7% - 6.61 GB of 141.6 GB -
+# 3.93 MB/s - 9h 47m left". Only what the Agent answered appears, so a plain answer
+# reads as the percentage alone.
+function Get-BattleNetDownloadStatus {
+    param($Watch)
+    if ($null -eq $Watch) { return '0%' }
+    $percent = if ($null -ne $Watch.PSObject.Properties['PercentDetail']) { [double]$Watch.PercentDetail } else { [double]$Watch.Percent }
+    $parts = [System.Collections.Generic.List[string]]::new()
+    $parts.Add(('{0:0.#}%{1}' -f $percent, $(if ($Watch.Playable) { ' (playable)' } else { '' })))
+    if ([double]$Watch.Bytes -gt 0 -and [double]$Watch.BytesTotal -gt 0) {
+        $parts.Add(('{0} of {1}' -f (Format-BattleNetSize $Watch.Bytes), (Format-BattleNetSize $Watch.BytesTotal)))
+    }
+    if ([double]$Watch.Rate -gt 0) { $parts.Add((Format-BattleNetSize $Watch.Rate) + '/s') }
+    if ([string]$Watch.TimeLeft) { $parts.Add([string]$Watch.TimeLeft) }
+    if ($Watch.Paused) { $parts.Add('paused in Battle.net') }
+    return ($parts -join ' - ')
+}
+
 # Step 5's text while Battle.net downloads the game: used by the panel and by the watch
 # itself, so the live text and a freshly built panel always say the same thing.
 function Get-Bo4DownloadDetail {
-    $watch = $global:BattleNetGameWatch
-    $percent = 0
-    $playable = $false
-    if ($null -ne $watch) { $percent = [int]$watch.Percent; $playable = [bool]$watch.Playable }
-    return ('Battle.net is downloading the game: {0}%{1}. It keeps going in Battle.net even if this window is closed, and this row turns Done when it has finished.' -f $percent, $(if ($playable) { ' (playable)' } else { '' }))
+    $status = Get-BattleNetDownloadStatus -Watch $global:BattleNetGameWatch
+    return ('Battle.net is downloading the game: {0}. It keeps going in Battle.net even if this window is closed, and this row turns Done when it has finished.' -f $status)
+}
+
+# The activity log shows the download as one line that keeps moving, the way a console
+# progress row does: the line is written once and rewritten on every tick, instead of a
+# new line every second. A console run has no line to rewrite, so it writes every tenth.
+function Update-Bo4DownloadLogLine {
+    param([Parameter(Mandatory)]$Watch, [Parameter(Mandatory)][string]$Text)
+    if ($null -eq $global:OutputBox -or $null -eq $global:LogEntries) {
+        if ($Watch.Percent -ge ([int]$Watch.Logged + 10)) { Write-Info $Text; $Watch.Logged = $Watch.Percent }
+        return
+    }
+    $entry = $null
+    if ($null -ne $Watch.PSObject.Properties['LogLine']) { $entry = $Watch.LogLine }
+    if ($null -ne $entry -and $global:LogEntries.Contains($entry) -and (Set-LogEntryText -Entry $entry -Text $Text)) {
+        # Keep it the bottom line: the heartbeat, or anything else written meanwhile, stays
+        # above the row that is moving.
+        if ($global:LogEntries[$global:LogEntries.Count - 1] -ne $entry) { Move-LogEntryToEnd -Entry $entry }
+        return
+    }
+    Add-LogEntry -Text $Text -Color '#00A8FF'
+    if ($global:LogEntries.Count -gt 0 -and $null -ne $Watch.PSObject.Properties['LogLine']) {
+        $Watch.LogLine = $global:LogEntries[$global:LogEntries.Count - 1]
+    }
+    $Watch.Logged = $Watch.Percent
 }
 
 # Live text in the panel that is open now: step 5's download progress is written into the
@@ -5861,12 +5934,12 @@ function Stop-BattleNetGameWatch {
 }
 
 # Starts watching the download the Agent runs, and returns at once: the timer reads the
-# Agent every few seconds, so the window keeps painting and taking clicks for however long
+# Agent once a second, so the window keeps painting and taking clicks for however long
 # Battle.net takes. A 401/403 means Battle.net itself took the install over (it keeps
 # downloading), which is success for us, not a failure.
 function Start-BattleNetGameWatch {
     param([Parameter(Mandatory)]$Watch, [Parameter(Mandatory)][string]$Base, [Parameter(Mandatory)][string]$Uid,
-          [string]$Token = '', [int]$WatchMinutes = 360, [int]$PollSeconds = 2)
+          [string]$Token = '', [int]$WatchMinutes = 360, [int]$PollSeconds = 1)
     $Watch.Base = $Base; $Watch.Uid = $Uid; $Watch.Token = $Token
     $Watch.WatchMinutes = [Math]::Max(1, $WatchMinutes)
     $Watch.State = 'Watching'
@@ -5937,13 +6010,36 @@ function Update-BattleNetGameWatch {
     $data = $call.Data
     $progress = 0.0
     if ($null -ne $data -and $null -ne $data.PSObject.Properties['progress']) { $progress = [double]$data.progress }
-    $watch.Percent = [int][Math]::Max(0, [Math]::Min(100, [Math]::Round($progress * 100)))
+    # One decimal, not a whole percent: over a 150 GB download one percent is minutes of
+    # waiting, so a whole number sits still while this line is meant to move.
+    $watch.PercentDetail = [Math]::Round([Math]::Max(0.0, [Math]::Min(1.0, $progress)) * 100, 1)
+    $watch.Percent = [int][Math]::Round($watch.PercentDetail)
     if ($null -ne $data -and $null -ne $data.PSObject.Properties['playable']) { $watch.Playable = [bool]$data.playable }
     $complete = $false
     if ($null -ne $data -and $null -ne $data.PSObject.Properties['download_complete']) { $complete = [bool]$data.download_complete }
-    $status = 'Download: {0}%{1}' -f $watch.Percent, $(if ($watch.Playable) { ' (playable)' } else { '' })
+    # The sizes, the speed and the time left come from the same answer as the percentage.
+    $watch.Bytes = Get-BattleNetByteCount -Data $data -Name 'download_current'
+    $watch.BytesTotal = Get-BattleNetByteCount -Data $data -Name 'download_total'
+    if ([double]$watch.Bytes -le 0) { $watch.Bytes = Get-BattleNetByteCount -Data $data -Name 'update_bytes_current' }
+    if ([double]$watch.BytesTotal -le 0) { $watch.BytesTotal = Get-BattleNetByteCount -Data $data -Name 'update_bytes_total' }
+    $watch.Rate = Get-BattleNetByteCount -Data $data -Name 'download_rate'
+    if ([double]$watch.Rate -le 0) { $watch.Rate = Get-BattleNetByteCount -Data $data -Name 'write_rate' }
+    $watch.TimeLeft = ''
+    # Between download phases Battle.net reports a zero rate and works an estimate out of
+    # it (167 days, on this PC), so a time left only appears while data is moving.
+    if ([double]$watch.Rate -gt 0) {
+        if ($null -ne $data -and $null -ne $data.PSObject.Properties['estimated_time_in_sec']) {
+            $watch.TimeLeft = Format-BattleNetTimeLeft -Seconds ([double]$data.estimated_time_in_sec)
+        }
+        if (-not $watch.TimeLeft -and [double]$watch.BytesTotal -gt [double]$watch.Bytes) {
+            $watch.TimeLeft = Format-BattleNetTimeLeft -Seconds (([double]$watch.BytesTotal - [double]$watch.Bytes) / [double]$watch.Rate)
+        }
+    }
+    $watch.Paused = $false
+    if ($null -ne $data -and $null -ne $data.PSObject.Properties['paused']) { $watch.Paused = [bool]$data.paused }
+    $status = Get-BattleNetDownloadStatus -Watch $watch
     $null = Set-Bo4SetupStepDetail -StepId 'install' -Text (Get-Bo4DownloadDetail)
-    if ($watch.Percent -ge ([int]$watch.Logged + 10)) { Write-Info ('Battle.net download: ' + $status); $watch.Logged = $watch.Percent }
+    Update-Bo4DownloadLogLine -Watch $watch -Text ('Battle.net download: ' + $status)
     $elapsed = [int]([DateTime]::UtcNow - $watch.StartedUtc).TotalSeconds
     if ($elapsed -ge [int]$watch.NextHeartbeatSeconds) {
         $watch.NextHeartbeatSeconds = $elapsed + 300
@@ -6087,6 +6183,7 @@ function Invoke-BattleNetInstall {
     $locale = if ([string]::IsNullOrWhiteSpace($Locale)) { Get-CatalogGameLocale -Game $Game } else { $Locale }
     $folder = [IO.Path]::GetFullPath($GameFolder).TrimEnd('\')
     $result = [pscustomobject]@{ Ok = $false; State = ''; Complete = $false; HandedOver = $false; Percent = 0; Playable = $false; Folder = $folder; Locale = $locale; Error = ''
+        PercentDetail = [double]0; Bytes = [double]0; BytesTotal = [double]0; Rate = [double]0; TimeLeft = ''; Paused = $false; LogLine = $null
         Base = ''; Uid = ''; Token = ''; WatchMinutes = $WatchMinutes; StartedUtc = [DateTime]::UtcNow; Deadline = [DateTime]::UtcNow
         Logged = -10; NextHeartbeatSeconds = 300; Failures = 0; Poll = $null; Timer = $null }
     if (Test-CatalogGameFolder -Game $Game -Folder $folder) {
@@ -8810,6 +8907,33 @@ function Add-LogEntry {
     if ($global:LogAutoScroll) { $global:OutputBox.ScrollToEnd() }
     # Give WPF a turn so this line is on screen while the action is still running.
     Invoke-UiPump
+}
+
+# Rewrites a line that is already in the activity log: its message run and the text that
+# Save and Copy hand out. A moving line therefore costs no new paragraph.
+function Set-LogEntryText {
+    param([Parameter(Mandatory)]$Entry, [AllowEmptyString()][Parameter(Mandatory)][string]$Text)
+    if ($null -eq $Entry -or $null -eq $Entry.Paragraph) { return $false }
+    $inlines = @($Entry.Paragraph.Inlines)
+    if ($inlines.Count -lt 2) { return $false }
+    try { $inlines[1].Text = $Text } catch { return $false }
+    $Entry.Text = $Text
+    if ($null -ne $global:OutputBox -and $global:LogAutoScroll) { $global:OutputBox.ScrollToEnd() }
+    Invoke-UiPump
+    return $true
+}
+
+# Puts a line back at the bottom of the log after something else was written, so the line
+# that keeps moving stays the last one.
+function Move-LogEntryToEnd {
+    param([Parameter(Mandatory)]$Entry)
+    if ($null -eq $global:OutputBox -or $null -eq $Entry.Paragraph) { return }
+    if (Test-LogFilterVisible $Entry.Severity) {
+        [void]$global:OutputBox.Document.Blocks.Remove($Entry.Paragraph)
+        $global:OutputBox.Document.Blocks.Add($Entry.Paragraph)
+    }
+    [void]$global:LogEntries.Remove($Entry)
+    $global:LogEntries.Add($Entry)
 }
 
 # Rebuilds the visible log from the stored entries, honouring the filter chip.

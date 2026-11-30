@@ -87,7 +87,9 @@ finished, the
 step-3 row asks the Agent by itself while the panel is open, tries the next token when one is
 refused, refreshes the panel once the sign-in answers and is stopped when the panel closes,
 the
-step-5 download watch starts without blocking, writes its percentage into that row, never
+step-5 download watch starts without blocking, writes the live progress (percent, size,
+speed, time left) into that row and rewrites one log line instead of appending a line a
+second, never
 waits inside a tick even against an Agent that does not answer, queues the game once, ends
 complete / handed over / timed out, offers the Project BO4 client by itself only after a
 finished download (yes installs it, no leaves step 6's button, nothing is asked when it is

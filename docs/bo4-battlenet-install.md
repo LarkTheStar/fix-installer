@@ -128,9 +128,13 @@ third-party executable is shipped or run:
    `selected_locale: <locale>`, `selected_asset_locale: <locale>`, `shortcut: all`
    (`<locale>` is `enUS` until another language is picked in the panel).
 5. `POST /update/viper` - starts the download.
-6. `GET /install/viper` every few seconds - `progress`, `playable`, `download_complete`,
-   shown in step 5's own text and in the log. The request is started and read on a later
-   tick (`HttpWebRequest.BeginGetResponse`), so a slow Agent never holds the window.
+6. `GET /install/viper` once a second - `progress`, `download_current`/`download_total`,
+   `download_rate`, `estimated_time_in_sec`, `paused`, `playable`, `download_complete`,
+   shown as one line in step 5's own text and in the log: `4.7% - 6.61 GB of 141.6 GB -
+   3.93 MB/s - 9h 47m left`. That log line is rewritten in place on every tick, so an
+   hours-long download does not fill the transcript with a line a second. The request is
+   started and read on a later tick (`HttpWebRequest.BeginGetResponse`), so a slow Agent
+   never holds the window.
 
 Battle.net's Agent and CDN download the game. The utility never downloads a game file,
 and closing its window does not stop the install: pausing and resuming happen in

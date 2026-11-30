@@ -246,10 +246,13 @@ time, and the utility does each step itself:
    writes it, so the lowercase `enus` the guide warns about is never sent.
 5. **Start the install** - queues product `viper` in Battle.net for that folder and
    language and follows the progress Battle.net reports. That is a timer too, not a
-   frozen window: step 5 reads `Waiting` with the percentage in its text (and no button,
-   so it cannot be queued twice), the log keeps working, and the row turns `Done` by
-   itself when Battle.net has finished - then the panel asks whether Project BO4 goes in
-   now. Battle.net
+   frozen window: once a second step 5 reads `Waiting` with the live progress in its text
+   (`4.7% - 6.6 GB of 141.6 GB - 3.9 MB/s - 9h 47m left`, the sizes and the speed coming
+   from the same Agent answer) and no button, so it cannot be queued twice. The activity
+   log shows that same line and rewrites it every second, the way a console progress row
+   moves, instead of scrolling away under a line a second. The log keeps working, and the
+   row turns `Done` by itself when Battle.net has finished - then the panel asks whether
+   Project BO4 goes in now. Battle.net
    downloads the game itself (tens of GB): this window can be closed, and pausing or
    resuming happens in Battle.net. Before anything is queued it asks Battle.net where its
    own record has the game (`GET /game/viper`): a stopped attempt that still has files

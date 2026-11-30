@@ -1101,6 +1101,7 @@ Describe 'Watching the Black Ops 4 download' {
 
         function New-TestGameWatch {
             return [pscustomobject]@{ Ok = $true; State = ''; Complete = $false; HandedOver = $false; Percent = 0; Playable = $false
+                PercentDetail = [double]0; Bytes = [double]0; BytesTotal = [double]0; Rate = [double]0; TimeLeft = ''; Paused = $false; LogLine = $null
                 Folder = ''; Locale = 'enUS'; Error = ''; Base = ''; Uid = ''; Token = ''; WatchMinutes = 360
                 StartedUtc = [DateTime]::UtcNow; Deadline = [DateTime]::UtcNow; Logged = -10; NextHeartbeatSeconds = 300; Failures = 0
                 Poll = $null; Timer = $null }
@@ -1218,6 +1219,79 @@ Describe 'Watching the Black Ops 4 download' {
         }
     }
 
+    It 'shows the sizes, the speed and the time left, not just a whole percent' {
+        Mock Test-BattleNetInstalled { $true }
+        Mock Get-BattleNetSession { [pscustomobject]@{ Installed = $true; SignedIn = $true; Running = $true; Error = '' } }
+        Mock Get-CatalogGameFolder { 'C:\BO4-download-test' }
+        Mock Test-CatalogGameFolder { $false }
+        Mock Test-GameClientInstalled { $false }
+        Mock Start-BattleNetProgressPoll { [pscustomobject]@{ Request = $null; Async = $null; Call = $null; Deadline = [DateTime]::UtcNow.AddSeconds(20) } }
+        $global:TestPollAnswers = [System.Collections.Generic.Queue[object]]::new()
+        Mock Complete-BattleNetProgressPoll { $global:TestPollAnswers.Dequeue() }
+        $game = Get-CatalogGame -Id 'bo4'
+        $watch = New-TestGameWatch
+        $null = Start-BattleNetGameWatch -Watch $watch -Base 'http://127.0.0.1:1' -Uid 'viper'
+        try {
+            # One of the answers this PC's own Agent gave mid-download: 7.1 GB of 152 GB, at
+            # about 4 MB/s. The watch reads all of it, not only the fraction.
+            $global:TestPollAnswers.Enqueue([pscustomobject]@{ Ok = $true; Status = 200; Error = ''
+                Data = [pscustomobject]@{ progress = 0.04669387430067641; playable = $false; download_complete = $false; paused = $false
+                    download_current = @(7098417913, 0, 0); download_total = @(152032150462, 0, 0)
+                    download_rate = 4117477; estimated_time_in_sec = 35200 } })
+            Update-BattleNetGameWatch
+            $watch.PercentDetail | Should -Be 4.7
+            $watch.Percent | Should -Be 5
+            $watch.TimeLeft | Should -Be '9h 47m left'
+            (Get-BattleNetDownloadStatus -Watch $watch) | Should -Be '4.7% - 6.61 GB of 141.6 GB - 3.93 MB/s - 9h 47m left'
+            @(Get-Bo4SetupSteps -Game $game)[4].Detail | Should -Match 'downloading the game: 4\.7% - 6\.61 GB of 141\.6 GB'
+
+            # Between download phases the rate is zero and the Agent's estimate is
+            # nonsense (it said 167 days here), so no time left is shown at all.
+            $global:TestPollAnswers.Enqueue([pscustomobject]@{ Ok = $true; Status = 200; Error = ''
+                Data = [pscustomobject]@{ progress = 0.04685995681342122; playable = $false; download_complete = $false; paused = $false
+                    download_current = @(7123602875, 0, 0); download_total = @(152032150462, 0, 0)
+                    download_rate = 0; write_rate = 0; estimated_time_in_sec = 14490878 } })
+            Update-BattleNetGameWatch
+            $watch.TimeLeft | Should -Be ''
+            (Get-BattleNetDownloadStatus -Watch $watch) | Should -Not -Match 'left'
+        } finally { $global:TestPollAnswers = $null }
+    }
+
+    It 'keeps one moving line in the activity log instead of a line a second' {
+        Add-Type -AssemblyName PresentationFramework
+        $saved = @{ Box = $global:OutputBox; Entries = $global:LogEntries; Filter = $global:LogFilter
+            Auto = $global:LogAutoScroll; Max = $global:LogMaxLines }
+        $global:OutputBox = New-Object System.Windows.Controls.RichTextBox
+        $global:LogEntries = [System.Collections.Generic.List[object]]::new()
+        $global:LogFilter = 'all'; $global:LogAutoScroll = $false; $global:LogMaxLines = 5000
+        Mock Start-BattleNetProgressPoll { [pscustomobject]@{ Request = $null; Async = $null; Call = $null; Deadline = [DateTime]::UtcNow.AddSeconds(20) } }
+        $global:TestPollAnswers = [System.Collections.Generic.Queue[object]]::new()
+        Mock Complete-BattleNetProgressPoll { $global:TestPollAnswers.Dequeue() }
+        $watch = New-TestGameWatch
+        $null = Start-BattleNetGameWatch -Watch $watch -Base 'http://127.0.0.1:1' -Uid 'viper'
+        try {
+            foreach ($answer in @(0.0466, 0.0481, 0.0502)) {
+                $global:TestPollAnswers.Enqueue([pscustomobject]@{ Ok = $true; Status = 200; Error = ''
+                    Data = [pscustomobject]@{ progress = $answer; playable = $false; download_complete = $false
+                        download_current = @([long]($answer * 152032150462), 0, 0); download_total = @(152032150462, 0, 0)
+                        download_rate = 4117477; estimated_time_in_sec = 35200 } })
+                Update-BattleNetGameWatch
+            }
+            # Three ticks, one line: the same paragraph is rewritten, so a long download does
+            # not scroll the log away under a line a second.
+            $global:LogEntries.Count | Should -Be 1
+            $documentText = ([System.Windows.Documents.TextRange]::new($global:OutputBox.Document.ContentStart, $global:OutputBox.Document.ContentEnd)).Text
+            ([regex]::Matches($documentText, 'Battle\.net download:')).Count | Should -Be 1
+            $documentText | Should -Match '7\.11 GB of 141\.6 GB'
+            $global:LogEntries[0].Text | Should -Match '^Battle\.net download: 5% - 7\.11 GB of 141\.6 GB - 3\.93 MB/s - 9h 47m left$'
+        } finally {
+            Stop-BattleNetGameWatch
+            $global:TestPollAnswers = $null
+            $global:OutputBox = $saved.Box; $global:LogEntries = $saved.Entries; $global:LogFilter = $saved.Filter
+            $global:LogAutoScroll = $saved.Auto; $global:LogMaxLines = $saved.Max
+        }
+    }
+
     It 'hands the install over after five failed polls instead of watching for ever' {
         Mock Start-BattleNetProgressPoll { [pscustomobject]@{ Request = $null; Async = $null; Call = $null; Deadline = [DateTime]::UtcNow.AddSeconds(20) } }
         Mock Complete-BattleNetProgressPoll { [pscustomobject]@{ Ok = $false; Status = 0; Data = $null; Error = 'connection refused' } }
@@ -1279,6 +1353,7 @@ Describe 'Offering the Project BO4 client after the download' {
 
         function New-OfferTestWatch {
             return [pscustomobject]@{ Ok = $true; State = ''; Complete = $false; HandedOver = $false; Percent = 0; Playable = $false
+                PercentDetail = [double]0; Bytes = [double]0; BytesTotal = [double]0; Rate = [double]0; TimeLeft = ''; Paused = $false; LogLine = $null
                 Folder = ''; Locale = 'enUS'; Error = ''; Base = ''; Uid = ''; Token = ''; WatchMinutes = 360
                 StartedUtc = [DateTime]::UtcNow; Deadline = [DateTime]::UtcNow; Logged = -10; NextHeartbeatSeconds = 300; Failures = 0
                 Poll = $null; Timer = $null }
