@@ -5259,27 +5259,44 @@ function Invoke-ShieldContentSync {
 # The client's custom bot names: project-bo4/bots.txt, one name per line. The client reads it
 # itself and logs "[ BOTS ]: Loaded %zu custom bot name(s) from ..." (its own stock names are
 # Not, NierPea, ATE47, Wanted, Divity and RealD4rk9). Our list goes in only when the file is
-# missing or still exactly this list, so names a player typed are never overwritten.
+# missing or still one of ours (the current list or a list we wrote before, like the seven names
+# .3 shipped), so names a player typed are never overwritten and an older install still gets the
+# new names.
 function Get-ShieldBotNames { return @('Lark_Star', 'Muhi', 'Rafie', 'Sharko', 'Slomo', 'xib', 'melly', 'Arya') }
+
+function Get-ShieldPreviousBotNames { return @('Lark_Star', 'Muhi', 'Rafie', 'Sharko', 'Slomo', 'xib', 'melly') }
+
+# 'current' (already the list), 'ours' (a list we wrote before) or 'player' (edited by hand)
+function Compare-ShieldBotNames {
+    param([string[]]$Lines = @())
+    $lists = @(, @(Get-ShieldBotNames)) + @(, @(Get-ShieldPreviousBotNames))
+    for ($l = 0; $l -lt $lists.Count; $l++) {
+        $list = @($lists[$l])
+        if ($Lines.Count -ne $list.Count) { continue }
+        $same = $true
+        for ($i = 0; $i -lt $list.Count; $i++) { if ($Lines[$i] -ne $list[$i]) { $same = $false; break } }
+        if ($same) { return $(if ($l -eq 0) { 'current' } else { 'ours' }) }
+    }
+    return 'player'
+}
 
 function Set-ShieldBotNames {
     param([Parameter(Mandatory)][string]$GameFolder)
     $path = Join-Path $GameFolder 'project-bo4\bots.txt'
     $result = [pscustomobject]@{ Written = $false; Reason = ''; Path = $path; Names = @(Get-ShieldBotNames) }
-    if (Test-Path -LiteralPath $path -PathType Leaf) {
+    $existed = Test-Path -LiteralPath $path -PathType Leaf
+    if ($existed) {
         $lines = @(Get-Content -LiteralPath $path -ErrorAction SilentlyContinue | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ })
-        $same = ($lines.Count -eq $result.Names.Count)
-        if ($same) {
-            for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -ne $result.Names[$i]) { $same = $false; break } }
-        }
+        $owner = Compare-ShieldBotNames -Lines $lines
         # still our list: nothing to do, and no second copy of it is written
-        $result.Reason = if ($same) { 'current' } else { 'kept' }
-        return $result
+        if ($owner -eq 'current') { $result.Reason = 'current'; return $result }
+        # names the player typed stay exactly as they are
+        if ($owner -eq 'player') { $result.Reason = 'kept'; return $result }
     }
     $dir = Split-Path -Parent $path
     if (-not (Test-Path -LiteralPath $dir -PathType Container)) { $null = New-Item -ItemType Directory -Path $dir -Force }
     [IO.File]::WriteAllText($path, (($result.Names -join "`r`n") + "`r`n"), [Text.UTF8Encoding]::new($false))
-    $result.Written = $true; $result.Reason = 'written'
+    $result.Written = $true; $result.Reason = if ($existed) { 'updated' } else { 'written' }
     return $result
 }
 
@@ -5288,6 +5305,8 @@ function Set-ShieldBotNamesForClient {
     $result = Set-ShieldBotNames -GameFolder $GameFolder
     if ($result.Reason -eq 'written') {
         Write-Ok ("Custom bot names added for Shield's client ({0}) in project-bo4\bots.txt; the client reads them when it starts." -f ($result.Names -join ', '))
+    } elseif ($result.Reason -eq 'updated') {
+        Write-Ok ("Custom bot names updated for Shield's client ({0}) in project-bo4\bots.txt; the client reads them when it starts." -f ($result.Names -join ', '))
     } elseif ($result.Reason -eq 'kept') {
         Write-Info 'Your own bot names in project-bo4\bots.txt are kept.'
     }

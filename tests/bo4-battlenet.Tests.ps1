@@ -2278,6 +2278,18 @@ Describe "Shield's own download and the client's settings" {
         $second.Reason | Should -Be 'current'
     }
 
+    It 'brings a list we wrote before up to date' {
+        $folder = Join-Path $TestDrive 'shield-bots-old'
+        $path = Join-Path $folder 'project-bo4\bots.txt'
+        $null = New-Item -ItemType Directory -Path (Join-Path $folder 'project-bo4') -Force
+        # the seven names an older install wrote
+        [IO.File]::WriteAllText($path, "Lark_Star`r`nMuhi`r`nRafie`r`nSharko`r`nSlomo`r`nxib`r`nmelly`r`n")
+        $result = Set-ShieldBotNames -GameFolder $folder
+        $result.Written | Should -BeTrue
+        $result.Reason | Should -Be 'updated'
+        @(Get-Content -LiteralPath $path) | Should -Be @('Lark_Star', 'Muhi', 'Rafie', 'Sharko', 'Slomo', 'xib', 'melly', 'Arya')
+    }
+
     It 'keeps a bot list the player edited' {
         $folder = Join-Path $TestDrive 'shield-bots-owned'
         $path = Join-Path $folder 'project-bo4\bots.txt'
