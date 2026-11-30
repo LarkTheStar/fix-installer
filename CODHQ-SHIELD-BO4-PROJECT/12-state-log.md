@@ -178,14 +178,14 @@ harnesses pass against the new build too: `dist/Check-LauncherSyncLog.ps1` **6/6
 | Thing | Value |
 |---|---|
 | Repository | `https://github.com/LarkTheStar/codhq-shield-launcher` |
-| Fork `main` | `f5bf49e` |
+| Fork `main` | `6ddd2b7` |
 | Base | `5387cae` (`v1.1.4-cb.26`) |
-| `CODHQ_VERSION` | `1.1.4-codhq.2` |
-| Latest release | `v1.1.4-codhq.2`, marked latest, exe `sha256:2f229684…` |
-| Earlier release | `v1.1.4-codhq.1`, still published at its own tag (`sha256:7c84c445…`) |
-| Tags | `v1.1.4-codhq.1`, `v1.1.4-codhq.2` |
+| `CODHQ_VERSION` | `1.1.4-codhq.3` |
+| Latest release | `v1.1.4-codhq.3`, marked latest, exe `sha256:7bc5c028…` |
+| Earlier releases | `v1.1.4-codhq.2` (`sha256:2f229684…`) and `v1.1.4-codhq.1` (`sha256:7c84c445…`), still published at their own tags |
+| Tags | `v1.1.4-codhq.1`, `v1.1.4-codhq.2`, `v1.1.4-codhq.3` |
 | Installer `main` | code `038e28d` (fast-forwarded from `73cfd6d`), then this record's docs commits |
-| Last green CI | release run `46309476446` (tag `v1.1.4-codhq.2`); installer Tests run `46309486472` on `main`, 285/285 both shells |
+| Last green CI | release run `46493647583` (tag `v1.1.4-codhq.3`); installer Tests run `46490344053` on `dev`, 359/359 both shells |
 
 ## Verification numbers, all from this work
 
@@ -342,12 +342,15 @@ The tracked release tree is the fork's intended build output: a Release build co
 `build/bin/x64/Release/Shield_Launcher.exe`, and `tools/smoke-launcher.ps1` now fails when that copy
 drifts from the fresh build.
 
-## Launcher `1.1.4-codhq.3` and the installer's BO4 pass (tree only, not released)
+## Launcher `1.1.4-codhq.3` and the installer's BO4 pass (published 2026-11-30)
 
-The fork's tree now carries `CODHQ_VERSION 1.1.4-codhq.3` with the launcher changes from the
-same session that produced the installer work below; **no tag was pushed, so `releases/latest`
-still serves `v1.1.4-codhq.2`** (manifest `sha256:2f229684…`, the exe on the test PC) and a PC
-on `.2` updates only once a maintainer pushes `v1.1.4-codhq.3`.
+The fork's tree carries `CODHQ_VERSION 1.1.4-codhq.3` with the launcher changes from the same
+session that produced the installer work below. Tag `v1.1.4-codhq.3` was pushed on 2026-11-30
+(commit `6ddd2b7`) and release run `46493647583` published it, so **`releases/latest` now serves
+`v1.1.4-codhq.3`**: manifest `version 1.1.4-codhq.3`, `minimum 1.1.4`, exe
+`sha256:7bc5c02835c2ad650daf704e3dc3450dc3eab72cec4e724d13ed3f8bfb3fd6e4` (1,457,152 bytes).
+The downloaded asset's hash equals the manifest's and it prints `codhq v1.1.4-codhq.3`, so a PC
+on `.2` is offered the update by the normal install/update path.
 
 Launcher: our background art is an `UI_ART` RCDATA resource, so `Shield_Launcher.exe` run
 outside a game folder shows it too (the game's `images/launcher.png` is still used when the
@@ -375,11 +378,12 @@ measured `controls 140-449`, `play 459-963` inside `dock 6-974` - no overlap.
 ## Current status — the last word
 
 Everything above is a chronological entry; where an earlier entry says the exe reports
-`1.1.4-codhq.1`, it describes the build at that moment. **The current state is `v1.1.4-codhq.2`**:
-`CODHQ_VERSION 1.1.4-codhq.2` at `f5bf49e`, the release marked latest with
-`sha256:2f229684f1ffdbafb419cccd7c4b2efcb65c20618f2b08e8321446d6666592c2`, the exe printing
-`codhq v1.1.4-codhq.2`, the installer `main` at `038e28d` with 285/285 green in both shells. The
-fork's working tree (source and the tracked release copy) is `1.1.4-codhq.3`, waiting for a
-maintainer's tag; `releases/latest` stays `.2` until then. See
-[Current pointers](#current-pointers) for the table; `v1.1.4-codhq.1` remains published at its own
-tag and is no longer what `releases/latest` serves.
+`1.1.4-codhq.1`, it describes the build at that moment. **The current launcher is
+`v1.1.4-codhq.3`**: `CODHQ_VERSION 1.1.4-codhq.3` at `6ddd2b7`, tagged and released on 2026-11-30
+by run `46493647583` with
+`sha256:7bc5c02835c2ad650daf704e3dc3450dc3eab72cec4e724d13ed3f8bfb3fd6e4` (1,457,152 bytes), the exe
+printing `codhq v1.1.4-codhq.3`. `releases/latest` resolves to `v1.1.4-codhq.3` and its manifest
+serves version `1.1.4-codhq.3`, minimum `1.1.4`. `v1.1.4-codhq.2`
+(`sha256:2f229684…`) stays published at its own tag and is no longer what `releases/latest`
+serves. The installer's `dev` carries the BO4 pass described in the section above. See
+[Current pointers](#current-pointers) for the table.
