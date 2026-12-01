@@ -699,6 +699,32 @@ match played past the loading screen. If they still share one character in the m
 does not fire in this game build and the fix belongs upstream in `shield-support-mod`; the
 installer can only put that build in place, which it does.
 
+### Why that run ended, and whether the detour is wired
+
+The 12:33:08 exit was the game's own clean shutdown, not a crash and not a missing or bad file.
+`project-bo4.log` ends with the client's banner (`Project Bo4 Shutting Down ...`) and
+`[Music Manager] shutdown..`; Windows' Application log has no event at all between 12:30 and
+12:36 (no `Application Error`, no Windows Error Reporting entry); the only crash report the
+client ever wrote is `minidumps/shield-crash-2026-11-30-22-37-38.zip` from 30 November, and
+nothing was written for 12:33. The map had loaded: `[zones] preload memory after mp_seaside:
+1732 MB, 1449 MB of it free` at 12:33:01, after the launcher had confirmed every file of its
+manifest (`manifest 2026.11.25-0503, 61 files, 0 bytes to download, ready 1` at 12:28:48).
+`players/config.ini` and `players/user_settings.cgp` were written at 12:33, which is what the
+client does on an orderly exit. So the session ended because the game was closed, seven seconds
+after the map finished loading and before the draft could run; nothing in the install caused it.
+
+The detour is wired in this game build. The loader logged it when the mod was loaded at
+12:29:24, in the 52 detours of `SupportGSC.gsic`:
+
+    read detour 5a993bde : namespace_4c9674ab<script_b6e300c57e493fa>::function_6d7735de / offset=0x378f8+0xe6
+
+`6d7735de` is the hash the mod's own `SupportHashes.txt` gives for `assign_remaining_players`
+(`0x6D7735DE, assign_remaining_players`), so the loader resolved the mod's `detour
+draft<...>::assign_remaining_players` against this build, and the same file's compiled bytes hold
+`botpicklook` (4 hits) and `bottakelook` (4). The detour calls `BotTakeLook`, which runs from
+`draft::assign_remaining_players` after the map is up; a session closed during loading never
+reaches it. No installer change was needed for any of this.
+
 ## Current status — the last word
 
 Everything above is a chronological entry; where an earlier entry says the exe reports
