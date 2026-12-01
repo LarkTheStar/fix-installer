@@ -295,7 +295,10 @@ xib, melly and Arya, the client's own Not, NierPea, ATE47, Wanted, Divity and Re
 handles its repos are built by, and CodHQ callsigns, so no two bots in a packed 125-bot lobby can
 share a name. Random bot skins and camos are the client's own setting, which the install only
 writes when `project-bo4.json` does not have it yet and the launcher offers as the **Random bot
-skins** switch in Client settings. **Repair** deletes `BlackOps4.start`
+skins** switch in Client settings. Bots take those outfits when they spawn in a match; the
+Support mod build Shield's content release serves today is older than the mod's fix for the
+pre-game lobby, so there every bot still wears your character until the match starts (the
+installer reads the installed build and says which one it is). **Repair** deletes `BlackOps4.start`
 (Shield's fix for a black screen at start). **Remove** deletes everything the launcher
 added and puts your exe and LPC files back. **Battle.net not working?** in the panel runs
 the guide's own recovery: close Battle.net, delete its Agent log files, start it again.

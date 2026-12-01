@@ -200,6 +200,16 @@ older install wrote is refreshed), so a player's own names are never overwritten
 key is absent and never flips a 0 back on. The client reads only 1 as on (a 10 logs
 `set shield_botsrandom 0`), so a value that is neither 0 nor 1 is put back to 1.
 
+The setting only turns the mod's bot looks on. The rest is Shield's Support mod, and the build
+its content release serves today (manifest `2026.11.25-0503`, its `SupportGSC.gsic` 363,860
+bytes) is older than the mod's 26 November fix: its `SupportUtils\SupportHashes.txt` has no
+`bottakelook`, `botpicklook` or `assign_remaining_players`, the names of the code that gives a
+bot its look in the pre-game draft. On that build a bot takes a random outfit when it spawns in
+a match, but the pre-game lobby keeps showing the host's character on every bot, because bots
+have no look of their own there until the mod's draft detour gives them one. The installer reads
+that hash list (no version string) and says which of the two it found, so a newer content
+release is reported as it is rather than as the old one.
+
 ## The languages in step 4
 
 The list is the game's own, taken from Battle.net's product config for `viper` (its

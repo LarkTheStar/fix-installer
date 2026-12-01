@@ -2390,6 +2390,24 @@ Describe "Shield's own download and the client's settings" {
         Test-Path -LiteralPath (Join-Path $folder 'project-bo4.json') | Should -BeFalse
     }
 
+    It 'reads whether the installed Support mod build gives bots lobby outfits' {
+        $folder = Join-Path $TestDrive 'shield-bot-look-build'
+        $utils = Join-Path $folder 'project-bo4\internals\T8ShieldSupport\SupportUtils'
+        # no Support mod at all: nothing is claimed
+        Get-ShieldSupportBotLook -GameFolder $folder | Should -Be 'unknown'
+        Get-ShieldSupportBotLookNote -State 'unknown' | Should -Be ''
+        $null = New-Item -ItemType Directory -Path $utils -Force
+        $path = Join-Path $utils 'SupportHashes.txt'
+        # the build Shield's content release serves (2026.11.25-0503): random outfit at spawn only
+        [IO.File]::WriteAllText($path, "0x96EF2A02, setrandomskin`r`n0x1FD45A22, enablebotsprint`r`n")
+        Get-ShieldSupportBotLook -GameFolder $folder | Should -Be 'spawn'
+        (Get-ShieldSupportBotLookNote -State 'spawn') | Should -Match 'pre-game lobby'
+        # the mod's 26 November fix carries the draft detour and with it the lobby looks
+        [IO.File]::WriteAllText($path, "0xFFED3C14, bottakelook`r`n0x6D7735DE, assign_remaining_players`r`n")
+        Get-ShieldSupportBotLook -GameFolder $folder | Should -Be 'lobby'
+        (Get-ShieldSupportBotLookNote -State 'lobby') | Should -Match 'lobby too'
+    }
+
     It 'offers one Play for Black Ops 4, with the client server written' {
         $bo4 = Get-CatalogGame -Id 'bo4'
         @($bo4.Modes).Count | Should -Be 1

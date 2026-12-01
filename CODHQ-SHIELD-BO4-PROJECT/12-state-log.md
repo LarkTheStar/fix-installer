@@ -597,6 +597,35 @@ closed again afterwards. This PC's setup utility was rebuilt with the tracker fi
 `dist/CodHQ-Setup.exe`, 735,744 bytes, `sha256:ab46be920d709304646e3f0dd0f6da146c496a00d4677f6d8ead696136d3c063`,
 and the packaged script carries the new `doneSize` line.
 
+## Why bots wear your character in the pre-game lobby
+
+After the `lua.botsrandom` fix the setting itself is not the problem: `project-bo4.json` holds
+`"botsrandom": 1` and the client's own log shows `set shield_botsrandom 1;` before the match, so
+`MPChanges` registers `callback::on_spawned(&MpBotOnSpawned)` and a bot takes a random outfit when
+it spawns. The lobby screenshots show the other half: in the pre-game draft bots have no look of
+their own yet, and the game draws the host's character on every one of them.
+
+The code that gives them one there is `BotPickLook` / `BotTakeLook` and
+`detour draft<...>::assign_remaining_players` in `shield-support-mod`
+`Scripts/Multiplayer/BotsFuncs.gsc`, added in `f6c271a` (2026-11-26: "bots take their look's
+character in the draft, where the game gives them theirs"). The mod the client loads is the one
+Shield's content release ships, and that release is older than the fix: its manifest
+(`releases/download/content/manifest.json`) is version `2026.11.25-0503`, its
+`project-bo4/launcher/packages/T8ShieldSupport.zip` lists `Scripts/SupportGSC.gsic` at 363,860
+bytes — the installed file's size and sha256 `79f9da80…` — and the installed
+`SupportUtils/SupportHashes.txt` (2,084 names) has neither `bottakelook` nor `botpicklook` nor
+`assign_remaining_players`, while the repo's `hashes.txt` at `ca4063d` (2026-11-30, 2,255 names)
+has all three. The lobby half of the feature is therefore not in the game yet and no file the
+installer writes can add it: the mod ships compiled (`SupportGSC.gsic`), and its newer build also
+carries content from its own fastfile and Lua (`Arthur`, 1337 Zombies, new metadata entries) that
+this content release does not, so dropping only the newer scripts in would mix two builds.
+
+`Set-ShieldRandomBots` now reads the installed build's hash list
+(`Get-ShieldSupportBotLook`) and says which behaviour it found — `spawn` for today's build,
+`lobby` once a content release carries the fix — instead of leaving the player to guess why the
+lobby looks unchanged. The `botsrandom` logic is unchanged. Pester covers the detector for
+`spawn`, `lobby` and no-mod-installed.
+
 ## Current status — the last word
 
 Everything above is a chronological entry; where an earlier entry says the exe reports

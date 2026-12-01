@@ -5363,10 +5363,40 @@ function Set-ShieldBotNamesForClient {
 # turns it on, so a value like 10 is off in game (its own log says "set shield_botsrandom 0").
 # A 0 the player chose stays 0 and a missing key is written as 1, but any other value is fixed
 # back to 1 instead of being left as a setting the client quietly ignores.
+#
+# The setting is only half of it. The outfits themselves are chosen by Shield's Support mod
+# (T8ShieldSupport), and the mod build Shield's content release serves (manifest version
+# 2026.11.25-0503, the package's SupportGSC.gsic is 363,860 bytes) is older than the mod's
+# 26 November bot-look fix: its SupportHashes.txt has no botpicklook/bottakelook and no
+# assign_remaining_players, the names of the code that gives bots a look in the pre-game draft
+# as well. On that build a bot takes a random outfit when it spawns in a match, while the
+# pre-game lobby keeps showing the host's character on every bot. Read the installed build's own
+# hash list rather than trusting a version string, so a newer content release is reported as it
+# is and nothing here has to be revisited.
+function Get-ShieldSupportBotLook {
+    param([Parameter(Mandatory)][string]$GameFolder)
+    $path = Join-Path $GameFolder 'project-bo4\internals\T8ShieldSupport\SupportUtils\SupportHashes.txt'
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return 'unknown' }
+    foreach ($line in @(Get-Content -LiteralPath $path -ErrorAction SilentlyContinue)) {
+        if ($line -match ',\s*bottakelook\s*$') { return 'lobby' }
+    }
+    return 'spawn'
+}
+
+function Get-ShieldSupportBotLookNote {
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$State)
+    switch ($State) {
+        'lobby' { return 'Shield''s Support mod build here gives bots their outfits in the pre-game lobby too.' }
+        'spawn' { return 'Shield''s Support mod build here picks bot outfits when a bot spawns in a match; its pre-game lobby still puts your character on every bot, because this build is older than the mod fix for that (Project BO4''s content release has not shipped it yet).' }
+        default { return '' }
+    }
+}
+
 function Set-ShieldRandomBots {
     param([Parameter(Mandatory)][string]$GameFolder)
     $path = Join-Path $GameFolder 'project-bo4.json'
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $false }
+    $note = Get-ShieldSupportBotLookNote -State (Get-ShieldSupportBotLook -GameFolder $GameFolder)
     $data = $null
     try { $data = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop }
     catch { Write-Info 'project-bo4.json could not be read; its random bots setting was left alone.'; return $false }
@@ -5375,13 +5405,15 @@ function Set-ShieldRandomBots {
     if ($null -ne $lua -and $null -ne $lua.PSObject.Properties['botsrandom']) {
         $value = [string]$lua.PSObject.Properties['botsrandom'].Value
         if ($value -eq '0') { Write-Info 'Random bot skins and camos are off in Shield Settings > Misc (random bots), or with the launcher''s Random bot skins switch; turn it on there to get different skins.'; return $false }
-        if ($value -eq '1') { return $false }
+        if ($value -eq '1') { if ($note) { Write-Info $note }; return $false }
         $null = Set-JsonSettingValues -Path $path -Values @{ 'lua.botsrandom' = 1 }
         Write-Ok ("Random bot skins and camos were set to {0}, which Shield's client reads as off; project-bo4.json now has lua.botsrandom = 1 again (the launcher's Random bot skins switch turns it off)." -f $value)
+        if ($note) { Write-Info $note }
         return $true
     }
     $null = Set-JsonSettingValues -Path $path -Values @{ 'lua.botsrandom' = 1 }
     Write-Ok 'Random bot skins and camos turned on for Shield''s client (project-bo4.json: lua.botsrandom = 1); Shield Settings > Misc shows it as random bots.'
+    if ($note) { Write-Info $note }
     return $true
 }
 
