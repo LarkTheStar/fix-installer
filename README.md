@@ -297,7 +297,8 @@ share a name. Random bot skins and camos are the client's own setting, which the
 writes when `project-bo4.json` does not have it yet and the launcher offers as the **Random bot
 skins** switch in Client settings. Bots take those outfits when they spawn in a match; the
 Support mod build Shield's content release serves is older than the mod's fix that gives a bot
-its own character when the match's draft assigns it, so the install and every update also apply
+its own character when the match's draft assigns it (before it, bots already varied once they
+spawned, but the pre-game lobby drew one character for all of them), so the install and every update also apply
 the mod's fixed script build (upstream `f6c271a`, each file checked against its SHA-256 before anything is
 replaced, the build it displaces kept in
 `project-bo4\internals\T8ShieldSupport\SupportUtils\codhq-backup` with a `Restore.ps1` beside

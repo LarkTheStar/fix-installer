@@ -2529,6 +2529,18 @@ Describe "Shield's own download and the client's settings" {
             ([int64]$entry.size) | Should -Be ([int64](Get-Item -LiteralPath $local).Length)
             ([int64]$entry.crc32) | Should -Be ([int64](Get-ShieldContentCrc32 -Path $local))
         }
+        # a second run on the same folder keeps the copy in step with the installed files, instead of
+        # putting the release's three sizes back (which is what offers the old build again)
+        $again = Install-ShieldSupportBotLook -GameFolder $folder -Pin $pin -SourceFolder $src
+        $again.State | Should -Be 'present'
+        $keptAgain = Get-Content -LiteralPath (Join-Path $launcher 'content-pinned\manifest.json') -Raw | ConvertFrom-Json
+        $entriesAgain = @(@($keptAgain.files)[0].entries)
+        foreach ($name in @('Scripts/SupportGSC.gsic', 'Scripts/SupportCSC.csic', 'SupportUtils/SupportHashes.txt')) {
+            $entry = @($entriesAgain | Where-Object { $_.path -eq $name }) | Select-Object -First 1
+            $local = Join-Path $mod ($name -replace '/', '\')
+            ([int64]$entry.size) | Should -Be ([int64](Get-Item -LiteralPath $local).Length)
+            ([int64]$entry.crc32) | Should -Be ([int64](Get-ShieldContentCrc32 -Path $local))
+        }
         # and the one-line restore drops the copy and points the check back at the published one
         $restoreText = Get-Content -LiteralPath $result.Restore -Raw
         $restoreText | Should -Match 'content-pinned'
@@ -2547,10 +2559,11 @@ Describe "Shield's own download and the client's settings" {
         [IO.File]::WriteAllText($path, "0x96EF2A02, setrandomskin`r`n0x1FD45A22, enablebotsprint`r`n")
         Get-ShieldSupportBotLook -GameFolder $folder | Should -Be 'spawn'
         (Get-ShieldSupportBotLookNote -State 'spawn') | Should -Match 'pre-game lobby'
-        # the mod's 26 November fix carries the draft detour and with it the lobby looks
+        # the mod's 26 November fix carries the draft detour: the look is taken in the draft, after the map loads
         [IO.File]::WriteAllText($path, "0xFFED3C14, bottakelook`r`n0x6D7735DE, assign_remaining_players`r`n")
         Get-ShieldSupportBotLook -GameFolder $folder | Should -Be 'lobby'
-        (Get-ShieldSupportBotLookNote -State 'lobby') | Should -Match 'lobby too'
+        (Get-ShieldSupportBotLookNote -State 'lobby') | Should -Match 'draft'
+        (Get-ShieldSupportBotLookNote -State 'lobby') | Should -Match 'pre-game lobby still draws one character'
     }
 
     It 'offers one Play for Black Ops 4, with the client server written' {

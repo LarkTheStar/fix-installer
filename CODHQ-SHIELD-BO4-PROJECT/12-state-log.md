@@ -737,3 +737,51 @@ serves version `1.1.4-codhq.6`, minimum `1.1.4`. `v1.1.4-codhq.5`
 (`sha256:cca3f217…`) and `v1.1.4-codhq.4` (`sha256:9138f799…`) stay published at their own tags
 and are no longer what `releases/latest` serves. The installer's `dev` carries the BO4 pass and `Arya` in the bot list; both repos' CI is
 green on the commits above. See [Current pointers](#current-pointers) for the table.
+
+## What the fix did and did not change, and the lobby preview (2026-12-01)
+
+The in-match variation is older than the pinned build. In the mod's sources, `SetRandomSkin()`
+(`Scripts/Multiplayer/BotsFuncs.gsc` at `25f3749`, the commit before the fix) already rolled a
+character per bot with `setspecialistindex`, and `MPChanges()` (`Scripts/Support.gsc`) threads it
+from `callback::on_spawned` only while `shield_botsrandom` is on, which is the client's
+`lua.botsrandom`. The build the content release shipped holds those names too:
+`setspecialistindex` 3 hits and `setcharacteroutfit` 6 in the 363,860-byte gsic, and none of
+`botpicklook`, `bottakelook` or `assign_remaining_players`. What stopped the variation here was
+the setting: `project-bo4.json` held `lua.botsrandom: 10`, the client's log said
+`set shield_botsrandom 0;`, so no bot was given a look at all and every one kept the default, in
+the lobby and in the match. `Set-ShieldRandomBots` putting that value back to 1 is the change
+that makes them differ once they spawn; the pinned build adds the half the release never had:
+`BotPickLook`/`BotTakeLook` from `draft::assign_remaining_players`, so the character is taken
+where the game hands one out (the draft) and kept in `pers` for the whole match instead of being
+re-rolled each round.
+
+The pre-game lobby preview is client-side and cannot be fixed from the scripts. It is drawn by
+the game's frontend (`CoD.PlayerRoleUtility.UpdatePositionDraftModels`, which
+`DirectorPregame.lua` calls) from each lobby client's chosen character, the same lobby data
+`Engine[getcharacterindexforclientnum]` reads in the mod's own Lua, and a bot has no pick until
+the match's GSC assigns one after the map loads. The uniform character in the screenshot is the
+game's default for a client with no pick, the way retail custom games draw a bot before the
+draft. The mod can wrap `UpdatePositionDraftModels` (`ZMForcedCharacter.lua` already does, and
+`CharacterCategories.lua` wraps `GetHeroList`), but `sendcharacterdraftselection` is the only
+per-client draft call the shipped Lua has and it sets the local player's own pick. An upstream
+fix would need the preview and the draft to agree: one pick per bot used by both (seeded, for
+example, by the bot's name) instead of `BotPickLook`'s fresh roll. That is `shield-support-mod`
+and possibly the client's lobby data, not this installer.
+
+Upstream and the content check, verified today: the pin `f6c271a` is an ancestor of `main`,
+`BotsFuncs.gsc` is byte-identical between the pin and `main` (empty `git diff`), and
+`hashes.txt` on `main` (2,384 lines) still names `botpicklook`, `bottakelook` and
+`assign_remaining_players`. The live content manifest is still `2026.11.25-0503`, so the release
+does not carry the fix yet; a semantic diff of it against
+`launcher/content-pinned/manifest.json` shows exactly three entries changed (gsic 363,860 to
+381,956 and its CRC-32, csic CRC-32 only, hashes 67,066 to 69,861) with nothing else of the
+manifest's 2,552 JSON lines different. `Invoke-ShieldContentSync` still drops the copy before it
+syncs, so new content arrives normally and the copy is only rebuilt while it is needed.
+
+One defect turned up in that check: a second install on a folder that already had the pinned
+build reset the manifest copy to the release's sizes, because the already-fixed branch ran
+`Set-ShieldSupportLookManifestPin -Files @()`, which rewrites the copy from the live manifest.
+Play would then turn into DOWNLOAD FILES again and the launcher would put the old script build
+back. The branch now checks the installed three files against the pin and rebuilds the copy from
+them, so a re-run repairs it, and drops the copy when the content release itself ships the fix;
+Pester covers the second run. The `present` line also no longer says the lobby gets the looks.

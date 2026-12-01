@@ -5393,8 +5393,8 @@ function Get-ShieldSupportBotLook {
 function Get-ShieldSupportBotLookNote {
     param([Parameter(Mandatory)][AllowEmptyString()][string]$State)
     switch ($State) {
-        'lobby' { return 'Shield''s Support mod build here gives bots their outfits in the pre-game lobby too.' }
-        'spawn' { return 'Shield''s Support mod build here picks bot outfits when a bot spawns in a match; its pre-game lobby still puts your character on every bot, because this build is older than the mod fix for that (Project BO4''s content release has not shipped it yet).' }
+        'lobby' { return 'Shield''s Support mod build here gives each bot its own character when the match''s draft assigns it; the pre-game lobby still draws one character for every bot, because a bot has no pick until that assignment.' }
+        'spawn' { return 'Shield''s Support mod build here picks bot outfits when a bot spawns in a match; its pre-game lobby still draws one character for every bot, because this build is older than the mod fix for the draft (Project BO4''s content release has not shipped it yet).' }
         default { return '' }
     }
 }
@@ -5560,11 +5560,25 @@ function Install-ShieldSupportBotLook {
     $result = [pscustomobject]@{ State = 'absent'; Reason = ''; Build = $Pin.Commit; Backup = ''; Restore = ''; Pin = ''; Files = @() }
     if (-not (Test-Path -LiteralPath $hashesPath -PathType Leaf)) { $result.Reason = 'Shield Support is not installed in this folder'; return $result }
     if ((Get-ShieldSupportBotLook -GameFolder $GameFolder) -eq 'lobby') {
-        # already the pinned build: only make sure the launcher's check still agrees with it
-        $kept = Set-ShieldSupportLookManifestPin -GameFolder $GameFolder -Files @()
+        # Already the draft bot-look code. If it is our pinned build, the launcher's copy of its
+        # manifest is rebuilt from the installed files, so a second run repairs it instead of
+        # resetting the three sizes to the release's (which would offer the old build back). If the
+        # content release ships the code itself, no copy is needed and one left over is dropped.
+        $installed = New-Object System.Collections.Generic.List[object]
+        foreach ($file in @($Pin.Files)) {
+            $path = Join-Path $mod $file.Target
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { $installed.Clear(); break }
+            if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -ne $file.Sha256) { $installed.Clear(); break }
+            $installed.Add([pscustomobject]@{ File = $file; Path = $path })
+        }
         $result.State = 'present'
-        $result.Pin = $kept.Pin
         $result.Reason = 'the installed build already carries the draft bot-look code'
+        if (@($Pin.Files).Count -gt 0 -and $installed.Count -eq @($Pin.Files).Count) {
+            $kept = Set-ShieldSupportLookManifestPin -GameFolder $GameFolder -Files $installed.ToArray()
+            $result.Pin = $kept.Pin
+            if ($kept.Needed -and -not $kept.Pinned) { $result.Reason = 'the launcher''s content check could not be kept in step with the installed build: ' + $kept.Reason }
+        }
+        else { $null = Remove-ShieldSupportLookManifestPin -GameFolder $GameFolder }
         return $result
     }
 
@@ -5669,7 +5683,10 @@ function Set-ShieldSupportBotLook {
         'installed' {
             Write-Ok ("Shield Support's script build is the bot-look build ({0}): bots take an outfit of their own in the pre-game draft too, not only when they spawn. Installed SupportGSC.gsic, SupportCSC.csic and SupportHashes.txt, which now names bottakelook, botpicklook and assign_remaining_players, and kept the launcher's file check in step with them ({2}) so it does not offer the old build back. Backup and one-line restore: {1}" -f $short, $result.Restore, $result.Pin)
         }
-        'present' { Write-Info ("Shield Support already carries the draft bot-look code ({0}); bots get their look in the pre-game lobby too." -f $short) }
+        'present' {
+            $text = ("Shield Support already carries the draft bot-look code ({0}): bots are given their own character when the match''s draft assigns it, not only when they spawn." -f $short)
+            if ($result.Reason -match '^the launcher') { Write-Warn ($text + ' ' + $result.Reason + '.') } else { Write-Info $text }
+        }
         'failed' { Write-Warn ("Shield Support's bot-look update was not applied and nothing was changed: {0}." -f $result.Reason) }
         default { Write-Info ("Shield Support's bot-look update was skipped: {0}." -f $result.Reason) }
     }

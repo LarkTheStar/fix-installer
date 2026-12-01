@@ -206,9 +206,11 @@ sha256 `79f9da80…`) is older than the mod's 26 November fix: its
 `SupportUtils\SupportHashes.txt` has no `bottakelook`, `botpicklook` or
 `assign_remaining_players`, the names of the code that gives a bot its look in the pre-game
 draft. On that build a bot takes a random outfit when it spawns in a match, but the pre-game
-lobby keeps showing the host's character on every bot: the lobby preview draws one character for
-bots until the match's draft hands each of them one, and that hand-over is the step the fix
-changes.
+lobby keeps drawing the same default character for every bot: the lobby preview has one character
+to draw for bots until the match's draft hands each of them one, and that hand-over is the step
+the fix changes. So in a match bots already looked different before the fix wherever
+`lua.botsrandom` was 1; with the setting off (a value of 10, as the client's log showed) the mod's
+spawn look never ran and every bot kept the default.
 
 So the install and every update apply the fixed script build, pinned to upstream commit
 `f6c271aad15e5706a34a015d39c01371dad732fb` (2026-11-26, the commit that added `BotPickLook`,
@@ -256,6 +258,21 @@ acts when the match's draft assigns the players who have not picked, after the m
 lobby that is closed while the map is still loading never reaches that step, and its preview
 still draws one character on every bot; the fix shows in the characters the bots carry once the
 draft has run, not in the lobby before it.
+
+That lobby preview is client-side, and no script runs for it. The game's own
+`CoD.PlayerRoleUtility.UpdatePositionDraftModels` (the frontend Lua that `DirectorPregame.lua`
+calls) positions each lobby client's character model from the character that client has chosen,
+the same lobby data `Engine["getcharacterindexforclientnum"]` exposes; a bot has chosen nothing
+until the match's GSC gives it a role, which is why the mod's fix acts at the draft. The one
+character every bot shows in the lobby is therefore the game's default, not a model the mod
+picked. Showing each bot's own character there would take an upstream client-side change: the mod
+can wrap `UpdatePositionDraftModels` (its `ZMForcedCharacter.lua` already does, to send the
+player's own pick), but the per-client draft calls this Lua exposes are the read above and
+`Engine["sendcharacterdraftselection"]`, which is a player's own pick, and the model is built
+from lobby client data rather than from a list the frontend Lua fills. The workable design is a
+lobby preview that agrees with the draft (one pick per bot, seeded for example by its name,
+instead of a fresh roll in `BotPickLook`), which belongs in `shield-support-mod` and possibly the
+client's lobby data, not in this installer.
 
 ## The languages in step 4
 
