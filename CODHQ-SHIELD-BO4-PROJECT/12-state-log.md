@@ -729,12 +729,12 @@ reaches it. No installer change was needed for any of this.
 
 Everything above is a chronological entry; where an earlier entry says the exe reports
 `1.1.4-codhq.1`, it describes the build at that moment. **The published launcher is
-`v1.1.4-codhq.6`**: `CODHQ_VERSION 1.1.4-codhq.6` at `d3d91be`, tagged and released on 2026-11-30
-by run `46510100254` with
-`sha256:eaaab825b075342fef72c6ab12839889330443e19a2c5fef3d337ab8120d7993` (1,664,000 bytes), the exe
-printing `codhq v1.1.4-codhq.6`. `releases/latest` resolves to `v1.1.4-codhq.6` and its manifest
-serves version `1.1.4-codhq.6`, minimum `1.1.4`. `v1.1.4-codhq.5`
-(`sha256:cca3f217…`) and `v1.1.4-codhq.4` (`sha256:9138f799…`) stay published at their own tags
+`v1.1.4-codhq.7`**: `CODHQ_VERSION 1.1.4-codhq.7` at `3b7cf89`, tagged and released on 2026-12-01
+by run `46607366826` with
+`sha256:85afa2872c1523e185a3995daa944d64bf3a2a45abe8baeb8c459ea2a6cc084d` (1,665,024 bytes), the exe
+printing `codhq v1.1.4-codhq.7`. `releases/latest` resolves to `v1.1.4-codhq.7` and its manifest
+serves version `1.1.4-codhq.7`, minimum `1.1.4`. `v1.1.4-codhq.6`
+(`sha256:eaaab825…`) and `v1.1.4-codhq.5` (`sha256:cca3f217…`) stay published at their own tags
 and are no longer what `releases/latest` serves. The installer's `dev` carries the BO4 pass and `Arya` in the bot list; both repos' CI is
 green on the commits above. See [Current pointers](#current-pointers) for the table.
 
@@ -785,3 +785,24 @@ Play would then turn into DOWNLOAD FILES again and the launcher would put the ol
 back. The branch now checks the installed three files against the pin and rebuilds the copy from
 them, so a re-run repairs it, and drops the copy when the content release itself ships the fix;
 Pester covers the second run. The `present` line also no longer says the lobby gets the looks.
+
+## Publishing 1.1.4-codhq.7, and the .6 update offer (2026-12-01)
+
+Tag `v1.1.4-codhq.7` on `3b7cf89` was pushed at 08:29; run `46607366826` ("Release launcher")
+built it and attached `Shield_Launcher.exe` (1,665,024 bytes,
+`sha256:85afa2872c1523e185a3995daa944d64bf3a2a45abe8baeb8c459ea2a6cc084d`) and
+`launcher-manifest.json` to a release that is neither a draft nor a prerelease. `releases/latest`
+resolves to it and its manifest serves version `1.1.4-codhq.7`, the
+`.../download/v1.1.4-codhq.7/Shield_Launcher.exe` address, the same SHA-256 and minimum `1.1.4`.
+The first fetch after the release still returned a cached .6 copy; a cache-busted fetch and the
+release's own asset both had .7.
+
+The .6 to .7 offer was exercised with the published .6 exe (1,664,000 bytes, `eaaab825…`) and
+the published .7 bytes: against a local manifest naming .7 and its SHA-256, `--launcher-update`
+logged `launcher_release 1.1.4-codhq.7 available 1`, downloaded 1,665,024 bytes, verified the hash
+and swapped, ending as `codhq v1.1.4-codhq.7` with `sha256:85afa287…`. Against the real
+`releases/latest` on this PC the same exe timed out four times fetching the manifest (`Download
+failed: The operation timed out`) while `curl -4` fetched it in 0.37 s; WinHTTP is on direct
+access here and IPv6 does not resolve, so the failure is this machine's WinHTTP path, not the
+release. The in-page prompt against GitHub could therefore not be watched on this PC; the local
+run is what proves the comparison, the download, the hash check and the swap.
