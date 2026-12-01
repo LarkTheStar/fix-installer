@@ -201,14 +201,40 @@ key is absent and never flips a 0 back on. The client reads only 1 as on (a 10 l
 `set shield_botsrandom 0`), so a value that is neither 0 nor 1 is put back to 1.
 
 The setting only turns the mod's bot looks on. The rest is Shield's Support mod, and the build
-its content release serves today (manifest `2026.11.25-0503`, its `SupportGSC.gsic` 363,860
-bytes) is older than the mod's 26 November fix: its `SupportUtils\SupportHashes.txt` has no
-`bottakelook`, `botpicklook` or `assign_remaining_players`, the names of the code that gives a
-bot its look in the pre-game draft. On that build a bot takes a random outfit when it spawns in
-a match, but the pre-game lobby keeps showing the host's character on every bot, because bots
-have no look of their own there until the mod's draft detour gives them one. The installer reads
-that hash list (no version string) and says which of the two it found, so a newer content
-release is reported as it is rather than as the old one.
+its content release serves today (manifest `2026.11.25-0503`, `SupportGSC.gsic` 363,860 bytes,
+sha256 `79f9da80…`) is older than the mod's 26 November fix: its
+`SupportUtils\SupportHashes.txt` has no `bottakelook`, `botpicklook` or
+`assign_remaining_players`, the names of the code that gives a bot its look in the pre-game
+draft. On that build a bot takes a random outfit when it spawns in a match, but the pre-game
+lobby keeps showing the host's character on every bot, because bots have no look of their own
+there until the mod's draft detour gives them one.
+
+So the install and every update apply the fixed script build, pinned to upstream commit
+`f6c271aad15e5706a34a015d39c01371dad732fb` (2026-11-26, the commit that added `BotPickLook`,
+`BotTakeLook` and the `draft::assign_remaining_players` detour). The three files come from
+`raw.githubusercontent.com/NotNierPea/shield-support-mod/f6c271a…` and are checked before the
+first one replaces anything, so a failed or interrupted fetch leaves the install as it was:
+
+| File | Size | SHA-256 |
+| --- | --- | --- |
+| `Scripts\SupportGSC.gsic` | 381,956 | `12898d330db27aa833ccfe5eb9a4569f4fb9a01456710181b8cc0f710307ca82` |
+| `Scripts\SupportCSC.csic` | 39,320 | `90f356b4422c306ee4fdd07c38e9841e54d162b3afd23f0bbc498908866bb1e7` |
+| `SupportUtils\SupportHashes.txt` | 69,861 | `b9ff3f48768fd19d71947f022a8b4b301252880cad1e477ef4f4e92604be8413` |
+
+The build that is displaced is copied first to
+`project-bo4\internals\T8ShieldSupport\SupportUtils\codhq-backup` (its own `build.txt` records
+what was there) with a `Restore.ps1` beside it, which puts the previous three files back in one
+command:
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File "D:\bo4_game_files\project-bo4\internals\T8ShieldSupport\SupportUtils\codhq-backup\Restore.ps1"
+
+The mod's Lua, `Data`, `metadata.json` and support fastfile stay the content release's: the
+newer build's `metadata.json` registers `Lua\Frontend\EmblemImport.luac`, which this content
+release does not ship, and its Lua and characters belong to fastfiles compiled from the mod's
+assets, so only the script build is swapped and the two are never mixed. The installer reads
+the installed hash list (there is no version string) and says which build it found — `spawn`
+for the old one, `lobby` once `bottakelook`, `botpicklook` and `assign_remaining_players` are
+in it — so a later content release that carries the fix is reported as it is.
 
 ## The languages in step 4
 

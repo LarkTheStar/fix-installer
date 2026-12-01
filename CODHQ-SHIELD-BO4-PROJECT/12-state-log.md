@@ -615,16 +615,44 @@ Shield's content release ships, and that release is older than the fix: its mani
 bytes — the installed file's size and sha256 `79f9da80…` — and the installed
 `SupportUtils/SupportHashes.txt` (2,084 names) has neither `bottakelook` nor `botpicklook` nor
 `assign_remaining_players`, while the repo's `hashes.txt` at `ca4063d` (2026-11-30, 2,255 names)
-has all three. The lobby half of the feature is therefore not in the game yet and no file the
-installer writes can add it: the mod ships compiled (`SupportGSC.gsic`), and its newer build also
-carries content from its own fastfile and Lua (`Arthur`, 1337 Zombies, new metadata entries) that
-this content release does not, so dropping only the newer scripts in would mix two builds.
+has all three. The content release therefore does not carry the lobby half of the feature.
 
-`Set-ShieldRandomBots` now reads the installed build's hash list
-(`Get-ShieldSupportBotLook`) and says which behaviour it found — `spawn` for today's build,
-`lobby` once a content release carries the fix — instead of leaving the player to guess why the
-lobby looks unchanged. The `botsrandom` logic is unchanged. Pester covers the detector for
-`spawn`, `lobby` and no-mod-installed.
+**Fixed: the installer applies the mod's own pinned script build.** `Get-ShieldSupportBotLookPin`
+pins upstream commit `f6c271aad15e5706a34a015d39c01371dad732fb` (2026-11-26) and
+`Install-ShieldSupportBotLook` runs after `Invoke-ShieldContentSync` in both `Install-GameClient`
+and `Update-GameClient`. It fetches the three script files to a folder beside the game first and
+checks size and SHA-256 (`SupportGSC.gsic` 381,956 B
+`12898d330db27aa833ccfe5eb9a4569f4fb9a01456710181b8cc0f710307ca82`; `SupportCSC.csic` 39,320 B
+`90f356b4422c306ee4fdd07c38e9841e54d162b3afd23f0bbc498908866bb1e7`; `SupportHashes.txt` 69,861 B
+`b9ff3f48768fd19d71947f022a8b4b301252880cad1e477ef4f4e92604be8413`) plus the three hash names,
+so a failed fetch or a re-uploaded tag changes nothing. Only then does it copy the build it
+displaces to `SupportUtils\codhq-backup` (with `build.txt` and a `Restore.ps1`), replace the
+files, and verify the installed hash list now reads `lobby`. The mod's Lua, `Data`,
+`metadata.json` and support fastfile stay the content release's, because the newer
+`metadata.json` registers `Lua\Frontend\EmblemImport.luac`, which this content release does not
+ship, and its Lua and characters belong to fastfiles compiled from the mod's assets — only the
+script build is swapped.
+
+The game folder on this PC now holds it: before, `SupportGSC.gsic` was
+`79f9da8009510e6b36e684e238313c4713b4625ca8a5c2d1e3a7d9b02c6ce74b` and `Get-ShieldSupportBotLook`
+said `spawn`; after the install it is
+`12898d330db27aa833ccfe5eb9a4569f4fb9a01456710181b8cc0f710307ca82` and the state reads `lobby`, with
+the installed `SupportHashes.txt` holding `bottakelook`, `botpicklook` and
+`assign_remaining_players`. `bots.txt` (174 names) and `project-bo4.json` (`lua.botsrandom` 1)
+were byte-identical afterwards. The restore was run for real — `gsic` went back to `79f9da80…`
+and the state back to `spawn` — and the install then put the fixed build back, so the one-line
+restore works:
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File "D:\bo4_game_files\project-bo4\internals\T8ShieldSupport\SupportUtils\codhq-backup\Restore.ps1"
+
+What is left is not code: the lobby visuals need one match played after the fix to confirm
+bots keep their own characters in the pre-game draft. `Set-ShieldRandomBots` now reads the
+installed build's hash list (`Get-ShieldSupportBotLook`) and says which behaviour it found —
+`spawn` for the old build, `lobby` once `bottakelook`, `botpicklook` and
+`assign_remaining_players` are in it — and the installer logs the new state. Pester covers the
+pinned install with its backup, a tampered build that changes nothing, an already-fixed build
+that is left alone, and the detector for `spawn`, `lobby` and no-mod-installed. The `botsrandom`
+logic is unchanged.
 
 ## Current status — the last word
 

@@ -4725,6 +4725,8 @@ function Install-GameClient {
             Write-Warn "Could not check for our launcher build ($($launcherState.Error)); the one the package ships is in place. Press Update to try again."
         }
         $null = Invoke-ShieldContentSync -GameFolder $GameFolder
+        # the bot-look script build the content release does not carry yet
+        $null = Set-ShieldSupportBotLook -GameFolder $GameFolder
         # the sync brings the game exe the client loads (project-bo4/launcher/exe.zip) with it
         $null = Set-ShieldGameExeForClient -GameFolder $GameFolder
         # the client's own bot names and its random-skins setting, both read by the client
@@ -4758,6 +4760,8 @@ function Update-GameClient {
         }
 
         $null = Invoke-ShieldContentSync -GameFolder $GameFolder
+        # the bot-look script build the content release does not carry yet
+        $null = Set-ShieldSupportBotLook -GameFolder $GameFolder
         # Battle.net's Scan and Repair puts the game's own exe back, so this runs on every update
         $null = Set-ShieldGameExeForClient -GameFolder $GameFolder
         # an update that brings a fresh client also keeps its bot names and skins setting
@@ -5390,6 +5394,132 @@ function Get-ShieldSupportBotLookNote {
         'spawn' { return 'Shield''s Support mod build here picks bot outfits when a bot spawns in a match; its pre-game lobby still puts your character on every bot, because this build is older than the mod fix for that (Project BO4''s content release has not shipped it yet).' }
         default { return '' }
     }
+}
+
+# The script build Shield's content release serves (manifest 2026.11.25-0503) is older than the
+# mod's bot-look fix, so the installer pins one upstream build and moves its three files in:
+# SupportGSC.gsic and SupportCSC.csic (the mod's server and client scripts) and
+# SupportHashes.txt (the names those hashes stand for). The commit is the one that added the draft
+# look (BotPickLook, BotTakeLook and the assign_remaining_players detour), 2026-11-26; every file
+# is checked against the SHA-256 below before anything is replaced.
+# Lua, Data, metadata.json and the support fastfile stay the content release's. That is not a
+# shortcut: the newer build's metadata.json registers "Lua\Frontend\EmblemImport.luac", which this
+# content release does not ship (the client would load a file that is not there), and its Lua and
+# characters belong to fastfiles built from the mod's own assets, which no installer can make from
+# a download. The bot-look fix itself is entirely in the two scripts.
+function Get-ShieldSupportBotLookPin {
+    $commit = 'f6c271aad15e5706a34a015d39c01371dad732fb'
+    $base = 'https://raw.githubusercontent.com/NotNierPea/shield-support-mod/' + $commit + '/'
+    return [pscustomobject]@{
+        Commit = $commit
+        Files  = @(
+            [pscustomobject]@{ Name = 'compiled.gsic'; Target = 'Scripts\SupportGSC.gsic'; Sha256 = '12898d330db27aa833ccfe5eb9a4569f4fb9a01456710181b8cc0f710307ca82'; Size = 381956; Url = $base + 'compiled.gsic' }
+            [pscustomobject]@{ Name = 'compiled.csic'; Target = 'Scripts\SupportCSC.csic'; Sha256 = '90f356b4422c306ee4fdd07c38e9841e54d162b3afd23f0bbc498908866bb1e7'; Size = 39320; Url = $base + 'compiled.csic' }
+            [pscustomobject]@{ Name = 'hashes.txt'; Target = 'SupportUtils\SupportHashes.txt'; Sha256 = 'b9ff3f48768fd19d71947f022a8b4b301252880cad1e477ef4f4e92604be8413'; Size = 69861; Url = $base + 'hashes.txt' }
+        )
+    }
+}
+
+# Puts the pinned build in place. Everything it needs is downloaded and checked beside the game
+# first, so a failed or interrupted fetch changes nothing; the files it replaces are copied to
+# SupportUtils\codhq-backup with a Restore.ps1 that puts them back, and the backup is written
+# before the first file is overwritten.
+function Install-ShieldSupportBotLook {
+    param([Parameter(Mandatory)][string]$GameFolder, $Pin = $null, [string]$SourceFolder = '')
+    if (-not $Pin) { $Pin = Get-ShieldSupportBotLookPin }
+    $mod = Join-Path $GameFolder 'project-bo4\internals\T8ShieldSupport'
+    $hashesPath = Join-Path $mod 'SupportUtils\SupportHashes.txt'
+    $result = [pscustomobject]@{ State = 'absent'; Reason = ''; Build = $Pin.Commit; Backup = ''; Restore = ''; Files = @() }
+    if (-not (Test-Path -LiteralPath $hashesPath -PathType Leaf)) { $result.Reason = 'Shield Support is not installed in this folder'; return $result }
+    if ((Get-ShieldSupportBotLook -GameFolder $GameFolder) -eq 'lobby') { $result.State = 'present'; $result.Reason = 'the installed build already carries the draft bot-look code'; return $result }
+
+    $stage = Join-Path ([IO.Path]::GetTempPath()) ('codhq-support-' + [guid]::NewGuid().ToString('N'))
+    $null = New-Item -ItemType Directory -Path $stage -Force
+    try {
+        $checked = New-Object System.Collections.Generic.List[object]
+        foreach ($file in @($Pin.Files)) {
+            $source = if ($SourceFolder) { Join-Path $SourceFolder $file.Name } else { Join-Path $stage $file.Name }
+            if ($SourceFolder) {
+                if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { $result.State = 'failed'; $result.Reason = "$($file.Name) is missing from $SourceFolder"; return $result }
+            } else {
+                try { Invoke-WebRequest -Uri $file.Url -OutFile $source -UseBasicParsing -TimeoutSec 120 -ErrorAction Stop }
+                catch { $result.State = 'failed'; $result.Reason = "$($file.Name) could not be downloaded: $($_.Exception.Message)"; return $result }
+            }
+            $actual = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant()
+            $size = (Get-Item -LiteralPath $source).Length
+            if ($actual -ne $file.Sha256 -or $size -ne $file.Size) { $result.State = 'failed'; $result.Reason = "$($file.Name) is not the pinned build (sha256 $actual, $size bytes)"; return $result }
+            $checked.Add([pscustomobject]@{ File = $file; Path = $source })
+        }
+        # the names the client needs from the new list, read from the staged file itself
+        $stagedHashes = ($checked | Where-Object { $_.File.Name -eq 'hashes.txt' } | Select-Object -First 1).Path
+        $names = @(Get-Content -LiteralPath $stagedHashes -ErrorAction Stop)
+        foreach ($needed in @('bottakelook', 'botpicklook', 'assign_remaining_players')) {
+            if (@($names | Where-Object { $_ -match (',\s*' + $needed + '\s*$') }).Count -eq 0) { $result.State = 'failed'; $result.Reason = "the pinned SupportHashes.txt does not name $needed"; return $result }
+        }
+
+        $backup = Join-Path $mod 'SupportUtils\codhq-backup'
+        $null = New-Item -ItemType Directory -Path $backup -Force
+        $files = New-Object System.Collections.Generic.List[object]
+        foreach ($item in $checked) {
+            $target = Join-Path $mod $item.File.Target
+            if (-not (Test-Path -LiteralPath $target -PathType Leaf)) { $result.State = 'failed'; $result.Reason = "$($item.File.Target) is missing"; return $result }
+            $old = Join-Path $backup $item.File.Target
+            $null = New-Item -ItemType Directory -Path (Split-Path -Parent $old) -Force
+            Copy-Item -LiteralPath $target -Destination $old -Force
+            $files.Add([pscustomobject]@{ Target = $item.File.Target; OldSha256 = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLowerInvariant(); NewSha256 = $item.File.Sha256 })
+        }
+
+        $restore = Join-Path $backup 'Restore.ps1'
+        $restoreLines = @(
+            '# Puts the Shield Support script build that was in place before CodHQ''s bot-look update back.',
+            '# Run: powershell -NoProfile -ExecutionPolicy Bypass -File "<this file>"',
+            '$here = Split-Path -Parent $MyInvocation.MyCommand.Path',
+            '$mod = Split-Path -Parent (Split-Path -Parent $here)',
+            'foreach ($file in @("Scripts\SupportGSC.gsic", "Scripts\SupportCSC.csic", "SupportUtils\SupportHashes.txt")) {',
+            '    [IO.File]::Copy((Join-Path $here $file), (Join-Path $mod $file), $true)',
+            '}',
+            'Write-Output "Shield Support restored to the build from before the bot-look update."'
+        )
+        [IO.File]::WriteAllText($restore, (($restoreLines -join "`r`n") + "`r`n"), [Text.UTF8Encoding]::new($false))
+        $readme = Join-Path $backup 'build.txt'
+        $readmeLines = @(
+            'Replaced by CodHQ''s installer with the Shield Support bot-look build ' + $Pin.Commit + '.',
+            'Restore with: powershell -NoProfile -ExecutionPolicy Bypass -File "' + $restore + '"'
+        ) + @($files | ForEach-Object { '  ' + $_.Target + ' before ' + $_.OldSha256 + ', now ' + $_.NewSha256 })
+        [IO.File]::WriteAllText($readme, (($readmeLines -join "`r`n") + "`r`n"), [Text.UTF8Encoding]::new($false))
+
+        try {
+            foreach ($item in $checked) { Copy-Item -LiteralPath $item.Path -Destination (Join-Path $mod $item.File.Target) -Force }
+        } catch {
+            foreach ($file in @($files)) { Copy-Item -LiteralPath (Join-Path $backup $file.Target) -Destination (Join-Path $mod $file.Target) -Force }
+            $result.State = 'failed'; $result.Reason = "the files could not be replaced, and the previous build was put back: $($_.Exception.Message)"; return $result
+        }
+        if ((Get-ShieldSupportBotLook -GameFolder $GameFolder) -ne 'lobby') {
+            foreach ($file in @($files)) { Copy-Item -LiteralPath (Join-Path $backup $file.Target) -Destination (Join-Path $mod $file.Target) -Force }
+            $result.State = 'failed'; $result.Reason = 'the installed hash list still has no bottakelook after the copy, and the previous build was put back'; return $result
+        }
+
+        # (a List assigned to the property PowerShell 5.1 typed as Object[] throws, so hand it an array)
+        $result.State = 'installed'; $result.Reason = ''; $result.Backup = $backup; $result.Restore = $restore; $result.Files = $files.ToArray()
+        return $result
+    } finally {
+        if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+function Set-ShieldSupportBotLook {
+    param([Parameter(Mandatory)][string]$GameFolder)
+    $result = Install-ShieldSupportBotLook -GameFolder $GameFolder
+    $short = ([string]$result.Build).Substring(0, [Math]::Min(7, ([string]$result.Build).Length))
+    switch ($result.State) {
+        'installed' {
+            Write-Ok ("Shield Support's script build is the bot-look build ({0}): bots take an outfit of their own in the pre-game draft too, not only when they spawn. Installed SupportGSC.gsic, SupportCSC.csic and SupportHashes.txt, which now names bottakelook, botpicklook and assign_remaining_players. Backup and one-line restore: {1}" -f $short, $result.Restore)
+        }
+        'present' { Write-Info ("Shield Support already carries the draft bot-look code ({0}); bots get their look in the pre-game lobby too." -f $short) }
+        'failed' { Write-Warn ("Shield Support's bot-look update was not applied and nothing was changed: {0}." -f $result.Reason) }
+        default { Write-Info ("Shield Support's bot-look update was skipped: {0}." -f $result.Reason) }
+    }
+    return $result
 }
 
 function Set-ShieldRandomBots {

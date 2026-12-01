@@ -296,9 +296,12 @@ handles its repos are built by, and CodHQ callsigns, so no two bots in a packed 
 share a name. Random bot skins and camos are the client's own setting, which the install only
 writes when `project-bo4.json` does not have it yet and the launcher offers as the **Random bot
 skins** switch in Client settings. Bots take those outfits when they spawn in a match; the
-Support mod build Shield's content release serves today is older than the mod's fix for the
-pre-game lobby, so there every bot still wears your character until the match starts (the
-installer reads the installed build and says which one it is). **Repair** deletes `BlackOps4.start`
+Support mod build Shield's content release serves is older than the mod's fix for the pre-game
+lobby, where every bot wore your character, so the install and every update also apply the mod's
+fixed script build (upstream `f6c271a`, each file checked against its SHA-256 before anything is
+replaced, the build it displaces kept in
+`project-bo4\internals\T8ShieldSupport\SupportUtils\codhq-backup` with a `Restore.ps1` beside
+it). **Repair** deletes `BlackOps4.start`
 (Shield's fix for a black screen at start). **Remove** deletes everything the launcher
 added and puts your exe and LPC files back. **Battle.net not working?** in the panel runs
 the guide's own recovery: close Battle.net, delete its Agent log files, start it again.

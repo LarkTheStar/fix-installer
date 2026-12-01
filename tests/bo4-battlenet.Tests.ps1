@@ -2390,6 +2390,87 @@ Describe "Shield's own download and the client's settings" {
         Test-Path -LiteralPath (Join-Path $folder 'project-bo4.json') | Should -BeFalse
     }
 
+    It 'installs the pinned bot-look script build with a backup and a working restore' {
+        $folder = Join-Path $TestDrive 'shield-support-upgrade'
+        $mod = Join-Path $folder 'project-bo4\internals\T8ShieldSupport'
+        $null = New-Item -ItemType Directory -Path (Join-Path $mod 'Scripts') -Force
+        $null = New-Item -ItemType Directory -Path (Join-Path $mod 'SupportUtils') -Force
+        [IO.File]::WriteAllText((Join-Path $mod 'Scripts\SupportGSC.gsic'), 'old gsc')
+        [IO.File]::WriteAllText((Join-Path $mod 'Scripts\SupportCSC.csic'), 'old csc')
+        [IO.File]::WriteAllText((Join-Path $mod 'SupportUtils\SupportHashes.txt'), "0x96EF2A02, setrandomskin`r`n")
+        $src = Join-Path $TestDrive 'shield-support-pinned'
+        $null = New-Item -ItemType Directory -Path $src -Force
+        [IO.File]::WriteAllText((Join-Path $src 'compiled.gsic'), 'new gsc')
+        [IO.File]::WriteAllText((Join-Path $src 'compiled.csic'), 'new csc')
+        [IO.File]::WriteAllText((Join-Path $src 'hashes.txt'), "0x7E50F1FD, botpicklook`r`n0xFFED3C14, bottakelook`r`n0x6D7735DE, assign_remaining_players`r`n")
+        $files = foreach ($item in @(
+            @('compiled.gsic', 'Scripts\SupportGSC.gsic'),
+            @('compiled.csic', 'Scripts\SupportCSC.csic'),
+            @('hashes.txt', 'SupportUtils\SupportHashes.txt'))) {
+            $path = Join-Path $src $item[0]
+            [pscustomobject]@{ Name = $item[0]; Target = $item[1]; Sha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant(); Size = (Get-Item -LiteralPath $path).Length; Url = '' }
+        }
+        $pin = [pscustomobject]@{ Commit = 'f6c271aad15e5706a34a015d39c01371dad732fb'; Files = @($files) }
+
+        $result = Install-ShieldSupportBotLook -GameFolder $folder -Pin $pin -SourceFolder $src
+        $result.State | Should -Be 'installed'
+        Get-Content -LiteralPath (Join-Path $mod 'Scripts\SupportGSC.gsic') -Raw | Should -Match 'new gsc'
+        Get-ShieldSupportBotLook -GameFolder $folder | Should -Be 'lobby'
+        # every replaced file is kept, and the restore copies the three back in one command
+        Test-Path -LiteralPath $result.Restore | Should -BeTrue
+        foreach ($name in @('Scripts\SupportGSC.gsic', 'Scripts\SupportCSC.csic', 'SupportUtils\SupportHashes.txt')) {
+            Test-Path -LiteralPath (Join-Path $result.Backup $name) | Should -BeTrue
+        }
+        Get-Content -LiteralPath (Join-Path $result.Backup 'Scripts\SupportGSC.gsic') -Raw | Should -Match 'old gsc'
+        $restoreText = Get-Content -LiteralPath $result.Restore -Raw
+        $restoreText | Should -Match 'Split-Path -Parent \$MyInvocation\.MyCommand\.Path'
+        $restoreText | Should -Match 'SupportGSC\.gsic'
+        $restoreText | Should -Match 'SupportCSC\.csic'
+        $restoreText | Should -Match 'SupportHashes\.txt'
+    }
+
+    It 'changes nothing when the pinned build does not match its checksum' {
+        $folder = Join-Path $TestDrive 'shield-support-bad-hash'
+        $mod = Join-Path $folder 'project-bo4\internals\T8ShieldSupport'
+        $null = New-Item -ItemType Directory -Path (Join-Path $mod 'Scripts') -Force
+        $null = New-Item -ItemType Directory -Path (Join-Path $mod 'SupportUtils') -Force
+        [IO.File]::WriteAllText((Join-Path $mod 'Scripts\SupportGSC.gsic'), 'old gsc')
+        [IO.File]::WriteAllText((Join-Path $mod 'Scripts\SupportCSC.csic'), 'old csc')
+        [IO.File]::WriteAllText((Join-Path $mod 'SupportUtils\SupportHashes.txt'), "0x96EF2A02, setrandomskin`r`n")
+        $src = Join-Path $TestDrive 'shield-support-tampered'
+        $null = New-Item -ItemType Directory -Path $src -Force
+        [IO.File]::WriteAllText((Join-Path $src 'compiled.gsic'), 'tampered gsc')
+        [IO.File]::WriteAllText((Join-Path $src 'compiled.csic'), 'new csc')
+        [IO.File]::WriteAllText((Join-Path $src 'hashes.txt'), "0xFFED3C14, bottakelook`r`n")
+        $files = foreach ($item in @(
+            @('compiled.gsic', 'Scripts\SupportGSC.gsic'),
+            @('compiled.csic', 'Scripts\SupportCSC.csic'),
+            @('hashes.txt', 'SupportUtils\SupportHashes.txt'))) {
+            $path = Join-Path $src $item[0]
+            [pscustomobject]@{ Name = $item[0]; Target = $item[1]; Sha256 = '0' * 64; Size = (Get-Item -LiteralPath $path).Length; Url = '' }
+        }
+        $pin = [pscustomobject]@{ Commit = 'f6c271aad15e5706a34a015d39c01371dad732fb'; Files = @($files) }
+        $result = Install-ShieldSupportBotLook -GameFolder $folder -Pin $pin -SourceFolder $src
+        $result.State | Should -Be 'failed'
+        Get-Content -LiteralPath (Join-Path $mod 'Scripts\SupportGSC.gsic') -Raw | Should -Match 'old gsc'
+        Get-ShieldSupportBotLook -GameFolder $folder | Should -Be 'spawn'
+    }
+
+    It 'leaves a build that already has the bot-look code alone' {
+        $folder = Join-Path $TestDrive 'shield-support-current'
+        $mod = Join-Path $folder 'project-bo4\internals\T8ShieldSupport'
+        $null = New-Item -ItemType Directory -Path (Join-Path $mod 'Scripts') -Force
+        $null = New-Item -ItemType Directory -Path (Join-Path $mod 'SupportUtils') -Force
+        [IO.File]::WriteAllText((Join-Path $mod 'Scripts\SupportGSC.gsic'), 'current gsc')
+        [IO.File]::WriteAllText((Join-Path $mod 'Scripts\SupportCSC.csic'), 'current csc')
+        [IO.File]::WriteAllText((Join-Path $mod 'SupportUtils\SupportHashes.txt'), "0xFFED3C14, bottakelook`r`n")
+        $result = Install-ShieldSupportBotLook -GameFolder $folder
+        $result.State | Should -Be 'present'
+        $result.Backup | Should -Be ''
+        Get-Content -LiteralPath (Join-Path $mod 'Scripts\SupportGSC.gsic') -Raw | Should -Match 'current gsc'
+        Test-Path -LiteralPath (Join-Path $mod 'SupportUtils\codhq-backup') | Should -BeFalse
+    }
+
     It 'reads whether the installed Support mod build gives bots lobby outfits' {
         $folder = Join-Path $TestDrive 'shield-bot-look-build'
         $utils = Join-Path $folder 'project-bo4\internals\T8ShieldSupport\SupportUtils'
