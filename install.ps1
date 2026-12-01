@@ -5256,6 +5256,9 @@ function ConvertFrom-ShieldSyncLog {
 
 function Invoke-ShieldContentSync {
     param([Parameter(Mandatory)][string]$GameFolder)
+    # a kept manifest copy is for the pinned script build only: an update has to see the live one,
+    # or new content would never arrive
+    $null = Remove-ShieldSupportLookManifestPin -GameFolder $GameFolder
     Write-Info 'Shield''s launcher is downloading the client, the support mod and Target Range (about 2.2 GB) ...'
     $result = Invoke-ShieldLauncherHeadless -GameFolder $GameFolder -Sync
     if ($result.Synced -or ($result.Ok -and $result.Ready -and $result.Download -eq 0)) { Write-Ok 'Shield''s files are downloaded and checked by its launcher.'; return $result }
@@ -5396,6 +5399,131 @@ function Get-ShieldSupportBotLookNote {
     }
 }
 
+# Shield's launcher checks the support mod against its content manifest on every start. The manifest
+# lists the size and CRC-32 of every file inside T8ShieldSupport.zip, so a replaced script shows as
+# "2.7 MB to download", turns Play into DOWNLOAD FILES, and the next Download all puts the old build
+# back. The launcher takes the manifest from launcher\content-url.txt, and a local folder is a
+# location it supports ("a local folder holds manifest.json beside its parts"), so the installer
+# keeps a copy of the live manifest with only those three entries rewritten for the pinned build.
+# The live address is kept beside it in source-url.txt: Update removes the copy first, so new
+# content still arrives, and installs it again after the pinned build is in place.
+# loaded on first use: the test harness reads this file's functions without running its top level
+function Initialize-ShieldContentCrc32 {
+    if ('CodhqContentCrc32' -as [type]) { return }
+    Add-Type -TypeDefinition @'
+public static class CodhqContentCrc32 {
+    static readonly uint[] Table = Build();
+    static uint[] Build() {
+        var table = new uint[256];
+        for (uint i = 0; i < 256; i++) {
+            uint c = i;
+            for (int k = 0; k < 8; k++) c = (c & 1) != 0 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+            table[i] = c;
+        }
+        return table;
+    }
+    public static uint OfFile(string path) {
+        uint crc = 0xFFFFFFFFu;
+        using (var stream = System.IO.File.OpenRead(path)) {
+            var buffer = new byte[65536];
+            int read;
+            while ((read = stream.Read(buffer, 0, buffer.Length)) > 0) {
+                for (int i = 0; i < read; i++) crc = Table[(crc ^ buffer[i]) & 0xFF] ^ (crc >> 8);
+            }
+        }
+        return crc ^ 0xFFFFFFFFu;
+    }
+}
+'@
+}
+
+function Get-ShieldContentCrc32 {
+    param([Parameter(Mandatory)][string]$Path)
+    Initialize-ShieldContentCrc32
+    return [CodhqContentCrc32]::OfFile($Path)
+}
+
+function Get-ShieldSupportLookManifestPin {
+    param([Parameter(Mandatory)][string]$LauncherDir)
+    $pinDir = Join-Path $LauncherDir 'content-pinned'
+    $source = Join-Path $pinDir 'source-url.txt'
+    if (-not (Test-Path -LiteralPath (Join-Path $pinDir 'manifest.json') -PathType Leaf)) { return '' }
+    if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { return '' }
+    return $pinDir
+}
+
+# Rewrites the live manifest's three support entries for the files just installed and points the
+# launcher at the copy. Nothing else in the manifest changes, so every other file stays exactly as
+# the release published it. Returns Pinned $false with a Reason when there is no launcher or no
+# manifest to keep; the caller decides what that means.
+function Set-ShieldSupportLookManifestPin {
+    param([Parameter(Mandatory)][string]$GameFolder, [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Files)
+    $launcher = Join-Path $GameFolder 'project-bo4\launcher'
+    $urlPath = Join-Path $launcher 'content-url.txt'
+    $result = [pscustomobject]@{ Pinned = $false; Needed = $false; Pin = ''; Reason = '' }
+    if (-not (Test-Path -LiteralPath $urlPath -PathType Leaf)) { $result.Reason = 'the launcher is not installed in this folder'; return $result }
+    $pinDir = Join-Path $launcher 'content-pinned'
+    $sourceFile = Join-Path $pinDir 'source-url.txt'
+    $source = ''
+    if (Test-Path -LiteralPath $sourceFile -PathType Leaf) { $source = [string](Get-Content -LiteralPath $sourceFile -Raw).Trim() }
+    if (-not $source) { $source = [string](Get-Content -LiteralPath $urlPath -Raw).Trim() }
+    if (-not $source -or $source -eq 'none' -or $source -eq $pinDir) { $result.Reason = 'the launcher has no content manifest to keep'; return $result }
+    $result.Needed = $true
+
+    try {
+        if ($source -match '^https?://') {
+            # Windows PowerShell hands a byte array back for some responses, PowerShell 7 a string
+            $body = (Invoke-WebRequest -Uri $source -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop).Content
+            if ($body -is [byte[]]) { $json = [Text.Encoding]::UTF8.GetString($body) } else { $json = [string]$body }
+        }
+        else { $json = [string](Get-Content -LiteralPath $source -Raw -ErrorAction Stop) }
+        $manifest = $json | ConvertFrom-Json
+    } catch {
+        $result.Reason = "the content manifest could not be read: $($_.Exception.Message)"
+        return $result
+    }
+
+    $package = @($manifest.files | Where-Object { $_.extract -eq 'project-bo4/internals/T8ShieldSupport' }) | Select-Object -First 1
+    if (-not $package) { $result.Reason = 'the content manifest has no Shield Support package'; return $result }
+
+    foreach ($item in $Files) {
+        $name = ([string]$item.File.Target).Replace([char]92, [char]47)
+        $entry = @($package.entries | Where-Object { $_.path -eq $name }) | Select-Object -First 1
+        if (-not $entry) { $result.Reason = "the content manifest does not list $name"; return $result }
+        $entry.size = [int64](Get-Item -LiteralPath $item.Path).Length
+        $entry.crc32 = [int64](Get-ShieldContentCrc32 -Path $item.Path)
+    }
+
+    try {
+        $null = New-Item -ItemType Directory -Path $pinDir -Force
+        $text = $manifest | ConvertTo-Json -Depth 64
+        [IO.File]::WriteAllText((Join-Path $pinDir 'manifest.json'), $text, [Text.UTF8Encoding]::new($false))
+        [IO.File]::WriteAllText($sourceFile, ($source + "`r`n"), [Text.UTF8Encoding]::new($false))
+        [IO.File]::WriteAllText($urlPath, ($pinDir + "`r`n"), [Text.UTF8Encoding]::new($false))
+    } catch {
+        $result.Reason = "the manifest copy could not be written: $($_.Exception.Message)"
+        return $result
+    }
+
+    $result.Pinned = $true
+    $result.Pin = $pinDir
+    return $result
+}
+
+# Puts the live address back and drops the copy: what Update does before it syncs, and what the
+# one-line restore does after it has put the old script build back.
+function Remove-ShieldSupportLookManifestPin {
+    param([Parameter(Mandatory)][string]$GameFolder)
+    $launcher = Join-Path $GameFolder 'project-bo4\launcher'
+    $pinDir = Join-Path $launcher 'content-pinned'
+    $sourceFile = Join-Path $pinDir 'source-url.txt'
+    if (-not (Test-Path -LiteralPath $sourceFile -PathType Leaf)) { return $false }
+    $source = [string](Get-Content -LiteralPath $sourceFile -Raw).Trim()
+    if ($source) { [IO.File]::WriteAllText((Join-Path $launcher 'content-url.txt'), ($source + "`r`n"), [Text.UTF8Encoding]::new($false)) }
+    Remove-Item -LiteralPath $pinDir -Recurse -Force -ErrorAction SilentlyContinue
+    return $true
+}
+
 # The script build Shield's content release serves (manifest 2026.11.25-0503) is older than the
 # mod's bot-look fix, so the installer pins one upstream build and moves its three files in:
 # SupportGSC.gsic and SupportCSC.csic (the mod's server and client scripts) and
@@ -5429,9 +5557,16 @@ function Install-ShieldSupportBotLook {
     if (-not $Pin) { $Pin = Get-ShieldSupportBotLookPin }
     $mod = Join-Path $GameFolder 'project-bo4\internals\T8ShieldSupport'
     $hashesPath = Join-Path $mod 'SupportUtils\SupportHashes.txt'
-    $result = [pscustomobject]@{ State = 'absent'; Reason = ''; Build = $Pin.Commit; Backup = ''; Restore = ''; Files = @() }
+    $result = [pscustomobject]@{ State = 'absent'; Reason = ''; Build = $Pin.Commit; Backup = ''; Restore = ''; Pin = ''; Files = @() }
     if (-not (Test-Path -LiteralPath $hashesPath -PathType Leaf)) { $result.Reason = 'Shield Support is not installed in this folder'; return $result }
-    if ((Get-ShieldSupportBotLook -GameFolder $GameFolder) -eq 'lobby') { $result.State = 'present'; $result.Reason = 'the installed build already carries the draft bot-look code'; return $result }
+    if ((Get-ShieldSupportBotLook -GameFolder $GameFolder) -eq 'lobby') {
+        # already the pinned build: only make sure the launcher's check still agrees with it
+        $kept = Set-ShieldSupportLookManifestPin -GameFolder $GameFolder -Files @()
+        $result.State = 'present'
+        $result.Pin = $kept.Pin
+        $result.Reason = 'the installed build already carries the draft bot-look code'
+        return $result
+    }
 
     $stage = Join-Path ([IO.Path]::GetTempPath()) ('codhq-support-' + [guid]::NewGuid().ToString('N'))
     $null = New-Item -ItemType Directory -Path $stage -Force
@@ -5478,6 +5613,16 @@ function Install-ShieldSupportBotLook {
             'foreach ($file in @("Scripts\SupportGSC.gsic", "Scripts\SupportCSC.csic", "SupportUtils\SupportHashes.txt")) {',
             '    [IO.File]::Copy((Join-Path $here $file), (Join-Path $mod $file), $true)',
             '}',
+            '# the launcher keeps a copy of its manifest while the pinned build is in; drop it again and',
+            '# point the check back at the published one',
+            '$launcher = Join-Path (Split-Path -Parent (Split-Path -Parent $mod)) "launcher"',
+            '$pin = Join-Path $launcher "content-pinned"',
+            '$source = Join-Path $pin "source-url.txt"',
+            'if (Test-Path -LiteralPath $source) {',
+            '    $url = (Get-Content -LiteralPath $source -Raw).Trim()',
+            '    if ($url) { [IO.File]::WriteAllText((Join-Path $launcher "content-url.txt"), $url + "`r`n") }',
+            '    Remove-Item -LiteralPath $pin -Recurse -Force -ErrorAction SilentlyContinue',
+            '}',
             'Write-Output "Shield Support restored to the build from before the bot-look update."'
         )
         [IO.File]::WriteAllText($restore, (($restoreLines -join "`r`n") + "`r`n"), [Text.UTF8Encoding]::new($false))
@@ -5491,13 +5636,22 @@ function Install-ShieldSupportBotLook {
         try {
             foreach ($item in $checked) { Copy-Item -LiteralPath $item.Path -Destination (Join-Path $mod $item.File.Target) -Force }
         } catch {
-            foreach ($file in @($files)) { Copy-Item -LiteralPath (Join-Path $backup $file.Target) -Destination (Join-Path $mod $file.Target) -Force }
+            foreach ($file in $files.ToArray()) { Copy-Item -LiteralPath (Join-Path $backup $file.Target) -Destination (Join-Path $mod $file.Target) -Force }
             $result.State = 'failed'; $result.Reason = "the files could not be replaced, and the previous build was put back: $($_.Exception.Message)"; return $result
         }
         if ((Get-ShieldSupportBotLook -GameFolder $GameFolder) -ne 'lobby') {
-            foreach ($file in @($files)) { Copy-Item -LiteralPath (Join-Path $backup $file.Target) -Destination (Join-Path $mod $file.Target) -Force }
+            foreach ($file in $files.ToArray()) { Copy-Item -LiteralPath (Join-Path $backup $file.Target) -Destination (Join-Path $mod $file.Target) -Force }
             $result.State = 'failed'; $result.Reason = 'the installed hash list still has no bottakelook after the copy, and the previous build was put back'; return $result
         }
+
+        # the launcher compares these files with its content manifest, so its copy is rewritten for
+        # them; without that it offers the old build back and Play turns into DOWNLOAD FILES
+        $pin = Set-ShieldSupportLookManifestPin -GameFolder $GameFolder -Files $checked.ToArray()
+        if ($pin.Needed -and -not $pin.Pinned) {
+            foreach ($file in $files.ToArray()) { Copy-Item -LiteralPath (Join-Path $backup $file.Target) -Destination (Join-Path $mod $file.Target) -Force }
+            $result.State = 'failed'; $result.Reason = "the launcher would put the old build back ($($pin.Reason)), so nothing was changed"; return $result
+        }
+        $result.Pin = $pin.Pin
 
         # (a List assigned to the property PowerShell 5.1 typed as Object[] throws, so hand it an array)
         $result.State = 'installed'; $result.Reason = ''; $result.Backup = $backup; $result.Restore = $restore; $result.Files = $files.ToArray()
@@ -5513,7 +5667,7 @@ function Set-ShieldSupportBotLook {
     $short = ([string]$result.Build).Substring(0, [Math]::Min(7, ([string]$result.Build).Length))
     switch ($result.State) {
         'installed' {
-            Write-Ok ("Shield Support's script build is the bot-look build ({0}): bots take an outfit of their own in the pre-game draft too, not only when they spawn. Installed SupportGSC.gsic, SupportCSC.csic and SupportHashes.txt, which now names bottakelook, botpicklook and assign_remaining_players. Backup and one-line restore: {1}" -f $short, $result.Restore)
+            Write-Ok ("Shield Support's script build is the bot-look build ({0}): bots take an outfit of their own in the pre-game draft too, not only when they spawn. Installed SupportGSC.gsic, SupportCSC.csic and SupportHashes.txt, which now names bottakelook, botpicklook and assign_remaining_players, and kept the launcher's file check in step with them ({2}) so it does not offer the old build back. Backup and one-line restore: {1}" -f $short, $result.Restore, $result.Pin)
         }
         'present' { Write-Info ("Shield Support already carries the draft bot-look code ({0}); bots get their look in the pre-game lobby too." -f $short) }
         'failed' { Write-Warn ("Shield Support's bot-look update was not applied and nothing was changed: {0}." -f $result.Reason) }

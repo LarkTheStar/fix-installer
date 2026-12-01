@@ -645,6 +645,23 @@ restore works:
 
     powershell -NoProfile -ExecutionPolicy Bypass -File "D:\bo4_game_files\project-bo4\internals\T8ShieldSupport\SupportUtils\codhq-backup\Restore.ps1"
 
+That first attempt did not survive the launcher. Shield's launcher re-checks the support package
+against its content manifest on every start (`package_state`: each file's size and CRC-32 from
+the manifest's `entries`), so the replaced scripts read as `Support mod - 2.7 MB to download` and
+the Play button became **DOWNLOAD FILES**. Pressing it at 11:37 put the published build back
+(`project-bo4\launcher\shield_launcher.log`: "downloading 1 parts, 2872220 bytes, for 1 files",
+"installed 1 files"), and the 11:37 match then ran the old scripts — the lobby showed six copies
+of the same character. The manifest address is `launcher/content-url.txt` and the launcher accepts
+a local folder for it, so the install now keeps `launcher/content-pinned/manifest.json`: the live
+manifest with only the three support entries rewritten to the new sizes and CRC-32s, the live
+address beside it in `source-url.txt`, and `content-url.txt` pointing at the folder. Verified with
+the launcher itself on this PC (`--check`): "manifest 2026.11.25-0503, 61 files, 0 bytes to
+download, ready 1" while the bot-look build is installed — previously the same check answered
+2,872,220 bytes and ready 0. The one-line restore also deletes the copy and points the check back
+at the published manifest; the round trip was run for real (restore → `79f9da80…`/`spawn`, GitHub
+URL back, copy gone; install → `12898d33…`/`lobby`, copy back; launcher ready 1). `Invoke-ShieldContentSync`
+drops the copy before it syncs, so CodHQ's Update still fetches new content.
+
 What is left is not code: the lobby visuals need one match played after the fix to confirm
 bots keep their own characters in the pre-game draft. `Set-ShieldRandomBots` now reads the
 installed build's hash list (`Get-ShieldSupportBotLook`) and says which behaviour it found —

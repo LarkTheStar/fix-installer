@@ -221,10 +221,24 @@ first one replaces anything, so a failed or interrupted fetch leaves the install
 | `Scripts\SupportCSC.csic` | 39,320 | `90f356b4422c306ee4fdd07c38e9841e54d162b3afd23f0bbc498908866bb1e7` |
 | `SupportUtils\SupportHashes.txt` | 69,861 | `b9ff3f48768fd19d71947f022a8b4b301252880cad1e477ef4f4e92604be8413` |
 
+Shield's launcher checks every file inside that package against its content manifest on each
+start. The manifest carries each file's size and CRC-32, so a replaced script shows up as
+`Support mod - 2.7 MB to download`, the Play button turns into **DOWNLOAD FILES**, and pressing it
+puts the published build back (that is what happens without the next paragraph). The launcher
+takes its manifest from `project-bo4\launcher\content-url.txt`, and a local folder is a location
+it supports, so the install keeps a copy of the live manifest in
+`project-bo4\launcher\content-pinned\manifest.json` with only those three entries rewritten to the
+sizes and CRC-32s of the files it just wrote, writes the live address beside it in
+`source-url.txt`, and points `content-url.txt` at the folder. Every other entry - including the
+file that is not touched - stays exactly as published. CodHQ's own Update removes the copy
+before it syncs, so new content still arrives, and writes it again after the pinned build is in
+place; the launcher then reports `0 bytes to download, ready 1` with the bot-look build
+installed.
+
 The build that is displaced is copied first to
 `project-bo4\internals\T8ShieldSupport\SupportUtils\codhq-backup` (its own `build.txt` records
-what was there) with a `Restore.ps1` beside it, which puts the previous three files back in one
-command:
+what was there) with a `Restore.ps1` beside it, which puts the previous three files back and drops
+the manifest copy (pointing the check back at the published manifest) in one command:
 
     powershell -NoProfile -ExecutionPolicy Bypass -File "D:\bo4_game_files\project-bo4\internals\T8ShieldSupport\SupportUtils\codhq-backup\Restore.ps1"
 

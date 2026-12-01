@@ -301,7 +301,10 @@ lobby, where every bot wore your character, so the install and every update also
 fixed script build (upstream `f6c271a`, each file checked against its SHA-256 before anything is
 replaced, the build it displaces kept in
 `project-bo4\internals\T8ShieldSupport\SupportUtils\codhq-backup` with a `Restore.ps1` beside
-it). **Repair** deletes `BlackOps4.start`
+it). Shield's launcher checks that folder against its own content manifest, so the install also
+keeps a copy of that manifest with those three entries rewritten
+(`project-bo4\launcher\content-pinned`): the launcher stays "ready" and does not offer the old
+build back, and Update removes the copy first so new content still arrives. **Repair** deletes `BlackOps4.start`
 (Shield's fix for a black screen at start). **Remove** deletes everything the launcher
 added and puts your exe and LPC files back. **Battle.net not working?** in the panel runs
 the guide's own recovery: close Battle.net, delete its Agent log files, start it again.

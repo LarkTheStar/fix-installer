@@ -2471,6 +2471,70 @@ Describe "Shield's own download and the client's settings" {
         Test-Path -LiteralPath (Join-Path $mod 'SupportUtils\codhq-backup') | Should -BeFalse
     }
 
+    It 'keeps the launcher''s content check in step with the pinned build' {
+        # the launcher compares every file inside T8ShieldSupport.zip with the sizes and CRC-32s in
+        # its content manifest, so a replaced script would turn Play into DOWNLOAD FILES; the install
+        # leaves a copy of that manifest with only those three entries rewritten
+        $folder = Join-Path $TestDrive 'shield-support-pin'
+        $mod = Join-Path $folder 'project-bo4\internals\T8ShieldSupport'
+        $launcher = Join-Path $folder 'project-bo4\launcher'
+        $null = New-Item -ItemType Directory -Path (Join-Path $mod 'Scripts') -Force
+        $null = New-Item -ItemType Directory -Path (Join-Path $mod 'SupportUtils') -Force
+        $null = New-Item -ItemType Directory -Path $launcher -Force
+        [IO.File]::WriteAllText((Join-Path $mod 'Scripts\SupportGSC.gsic'), 'old gsc')
+        [IO.File]::WriteAllText((Join-Path $mod 'Scripts\SupportCSC.csic'), 'old csc')
+        [IO.File]::WriteAllText((Join-Path $mod 'SupportUtils\SupportHashes.txt'), "0x96EF2A02, setrandomskin`r`n")
+        $src = Join-Path $TestDrive 'shield-support-pinned'
+        $null = New-Item -ItemType Directory -Path $src -Force
+        [IO.File]::WriteAllText((Join-Path $src 'compiled.gsic'), 'new gsc')
+        [IO.File]::WriteAllText((Join-Path $src 'compiled.csic'), 'new csc')
+        [IO.File]::WriteAllText((Join-Path $src 'hashes.txt'), "0xFFED3C14, bottakelook`r`n0x7E50F1FD, botpicklook`r`n0x6D7735DE, assign_remaining_players`r`n")
+        $files = foreach ($item in @(
+            @('compiled.gsic', 'Scripts\SupportGSC.gsic'),
+            @('compiled.csic', 'Scripts\SupportCSC.csic'),
+            @('hashes.txt', 'SupportUtils\SupportHashes.txt'))) {
+            $path = Join-Path $src $item[0]
+            [pscustomobject]@{ Name = $item[0]; Target = $item[1]; Sha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant(); Size = (Get-Item -LiteralPath $path).Length; Url = '' }
+        }
+        $pin = [pscustomobject]@{ Commit = 'f6c271aad15e5706a34a015d39c01371dad732fb'; Files = @($files) }
+        # the published manifest's shape, with the release build's numbers in it
+        $manifest = [pscustomobject]@{
+            version = '2026.11.25-0503'
+            files   = @([pscustomobject]@{
+                path = 'project-bo4/launcher/packages/T8ShieldSupport.zip'
+                component = 'support'; size = 1; sha256 = ('b' * 64); parts = @()
+                extract = 'project-bo4/internals/T8ShieldSupport'
+                entries = @(
+                    [pscustomobject]@{ path = 'Scripts/SupportGSC.gsic'; size = 9; crc32 = 9 }
+                    [pscustomobject]@{ path = 'Scripts/SupportCSC.csic'; size = 9; crc32 = 9 }
+                    [pscustomobject]@{ path = 'SupportUtils/SupportHashes.txt'; size = 9; crc32 = 9 })
+            })
+        }
+        $remote = Join-Path $launcher 'manifest-remote.json'
+        [IO.File]::WriteAllText($remote, ($manifest | ConvertTo-Json -Depth 20))
+        Set-Content -LiteralPath (Join-Path $launcher 'content-url.txt') -Value $remote -Encoding ASCII
+
+        $result = Install-ShieldSupportBotLook -GameFolder $folder -Pin $pin -SourceFolder $src
+        $result.State | Should -Be 'installed'
+        $result.Pin | Should -Be (Join-Path $launcher 'content-pinned')
+        (Get-Content -LiteralPath (Join-Path $launcher 'content-url.txt') -Raw).Trim() | Should -Be (Join-Path $launcher 'content-pinned')
+        (Get-Content -LiteralPath (Join-Path $launcher 'content-pinned\source-url.txt') -Raw).Trim() | Should -Be $remote
+        $kept = Get-Content -LiteralPath (Join-Path $launcher 'content-pinned\manifest.json') -Raw | ConvertFrom-Json
+        $kept.version | Should -Be '2026.11.25-0503'
+        $entries = @(@($kept.files)[0].entries)
+        @($entries).Count | Should -Be 3
+        foreach ($name in @('Scripts/SupportGSC.gsic', 'Scripts/SupportCSC.csic', 'SupportUtils/SupportHashes.txt')) {
+            $entry = @($entries | Where-Object { $_.path -eq $name }) | Select-Object -First 1
+            $local = Join-Path $mod ($name -replace '/', '\')
+            ([int64]$entry.size) | Should -Be ([int64](Get-Item -LiteralPath $local).Length)
+            ([int64]$entry.crc32) | Should -Be ([int64](Get-ShieldContentCrc32 -Path $local))
+        }
+        # and the one-line restore drops the copy and points the check back at the published one
+        $restoreText = Get-Content -LiteralPath $result.Restore -Raw
+        $restoreText | Should -Match 'content-pinned'
+        $restoreText | Should -Match 'source-url\.txt'
+    }
+
     It 'reads whether the installed Support mod build gives bots lobby outfits' {
         $folder = Join-Path $TestDrive 'shield-bot-look-build'
         $utils = Join-Path $folder 'project-bo4\internals\T8ShieldSupport\SupportUtils'
