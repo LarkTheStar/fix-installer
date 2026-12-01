@@ -671,6 +671,34 @@ pinned install with its backup, a tampered build that changes nothing, an alread
 that is left alone, and the detector for `spawn`, `lobby` and no-mod-installed. The `botsrandom`
 logic is unchanged.
 
+## The pinned build in the real game folder, 2026-12-01
+
+The pinned build is installed at `D:\bo4_game_files` and the launcher keeps it. `SupportGSC.gsic`
+is 381,956 bytes, `12898d33db27aa833ccfe5eb9a4569f4fb9a01456710181b8cc0f710307ca82`, written at
+12:16; `shield_launcher.log` answered "manifest 2026.11.25-0503, 61 files, 0 bytes to download,
+ready 1" at 12:28:48 and again after the game closed, so the content pin held through the run. The
+client loaded that file at 12:29:24 (`loaded scriptparsetree
+project-bo4/internals\T8ShieldSupport\Scripts\SupportGSC.gsic`). The file carries the code and not
+only the names in its hash list: its compiled bytes hold the identifier hashes of `botpicklook`
+(4 hits), `bottakelook` (4) and `assign_remaining_players` (2), while the build it displaced in
+`SupportUtils\codhq-backup\Scripts` (363,860 bytes) holds none of the three.
+
+That run did not reach the step the fix changes. `project-bo4.log` shows the lobby with the bots
+named from the 174-name `bots.txt` (Lark_Star, Muhi, Rafie, Sharko, Slomo, xib, melly, Arya, ...)
+and `set shield_botsrandom 1;`, the countdown running out at 12:32:47, `loading
+.../zone/mp_seaside.ff` from 12:32:49, and the game closing at 12:33:08 while the map was still
+loading. `BotTakeLook` runs from the mod's `draft::assign_remaining_players` detour, so it acts
+when the match's draft assigns the players who have not picked, after the map has loaded. The
+lobby screenshot from that run therefore shows the lobby preview, which draws one character for
+the bots before that assignment; it is not evidence that the pinned build failed. The models also
+stream in with the zone (the `[zones]` lines in the same log), which is why they took a minute to
+appear.
+
+Still unproven: whether the bots carry different characters once the draft has run. That needs a
+match played past the loading screen. If they still share one character in the match, the detour
+does not fire in this game build and the fix belongs upstream in `shield-support-mod`; the
+installer can only put that build in place, which it does.
+
 ## Current status — the last word
 
 Everything above is a chronological entry; where an earlier entry says the exe reports
