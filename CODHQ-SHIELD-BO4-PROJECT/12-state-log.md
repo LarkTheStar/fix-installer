@@ -806,3 +806,26 @@ failed: The operation timed out`) while `curl -4` fetched it in 0.37 s; WinHTTP 
 access here and IPv6 does not resolve, so the failure is this machine's WinHTTP path, not the
 release. The in-page prompt against GitHub could therefore not be watched on this PC; the local
 run is what proves the comparison, the download, the hash check and the swap.
+
+## Publishing 1.1.4-codhq.8, and the WinHTTP stall the .6 build hit (2026-12-01)
+
+The .6 exe on this PC sat at "Downloading…" against the .7 offer, and an earlier check had already
+shown its manifest fetch timing out four times while `curl` fetched the same address in 0.37 s. The
+launcher's own update was hardened rather than relying on this machine's WinHTTP: `fetch()` asks
+WinHTTP and, when the connection produces no answer at all, fetches the same URL over WinINet
+(`wininet.dll`, the stack `Invoke-WebRequest`/`urlmon` use, measured here at 200 in 209 ms and a full
+1,665,024-byte exe in 1.87 s). A fallback download restarts at byte 0 and only a 200 may truncate, so
+no bytes are duplicated, and the manifest's SHA-256 still decides what gets swapped. The release check
+uses a 5/5/5/12 s session with `launcher_attempts = 2` — content downloads keep 15/15/30/60 s and
+four — and the prompt reads `Content-Length`, so it shows a percentage instead of a silent label.
+
+Tag `v1.1.4-codhq.8` on `76ee77e` was pushed at 14:33; run `46668813765` built it and attached
+`Shield_Launcher.exe` (1,669,632 bytes, `sha256:42561da0…08c1`) and `launcher-manifest.json` to a
+release that is neither a draft nor a prerelease, so `releases/latest` serves version `1.1.4-codhq.8`,
+the `.../download/v1.1.4-codhq.8/Shield_Launcher.exe` address and minimum `1.1.4`. The published .7
+bytes run in a temporary folder read its own version, reported "up to date" on the first fetch taken
+in the same minute as the release, and on the next run logged `launcher 1.1.4-codhq.8, our build
+1.1.4-codhq.7, update offered`, downloaded and hash-verified the published exe, and swapped to
+`codhq v1.1.4-codhq.8` in 1.1 s. This PC's install (`D:\bo4_game_files\project-bo4\launcher`) now runs
+the .8 build, with the .6 exe kept beside it as `Shield_Launcher.exe.codhq6-backup`; `--check` there
+still reports the pinned manifest `4917ab7c…b6affd5`, 61 files and `download 0`.
